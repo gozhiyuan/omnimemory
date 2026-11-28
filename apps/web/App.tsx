@@ -5,9 +5,10 @@ import { ChatInterface } from './components/ChatInterface';
 import { Timeline } from './components/Timeline';
 import { UploadManager } from './components/UploadManager';
 import { Settings } from './components/Settings';
+import { TextMemories } from './components/TextMemories';
 import { TimelineFocus, View } from './types';
 
-const VALID_VIEWS: View[] = ['dashboard', 'chat', 'timeline', 'upload', 'settings'];
+const VALID_VIEWS: View[] = ['dashboard', 'chat', 'timeline', 'upload', 'memories', 'settings'];
 
 const resolveViewParam = (value: string | null): View | null => {
   if (!value) {
@@ -103,6 +104,8 @@ const App: React.FC = () => {
         );
       case 'upload':
         return <UploadManager />;
+      case 'memories':
+        return <TextMemories />;
       case 'settings':
         return <Settings />;
       default:

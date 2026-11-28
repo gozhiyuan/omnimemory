@@ -342,10 +342,57 @@ export interface GooglePhotosSyncResponse {
   status: string;
 }
 
-export type View = 'dashboard' | 'timeline' | 'chat' | 'upload' | 'settings';
+export type View = 'dashboard' | 'timeline' | 'chat' | 'upload' | 'memories' | 'settings';
 
 export interface NavItem {
   id: View;
   label: string;
   icon: React.ReactNode;
+}
+
+export type TextMemoryContentForm = 'user_quote' | 'user_paraphrase' | 'assistant_generated' | 'tool_output';
+
+export interface TextMemoryCaptureRequest {
+  idempotency_key: string;
+  content: string;
+  source_kind: 'user_text' | 'chat_excerpt';
+  content_form: TextMemoryContentForm;
+  author_kind: 'user' | 'assistant' | 'tool';
+  source_app?: string;
+  occurred_at?: string;
+  occurred_timezone?: string;
+  time_precision: 'unknown' | 'minute';
+  visibility: 'private';
+}
+
+export interface TextMemory {
+  memory_id: string;
+  original_content: string;
+  content: string;
+  provenance: Record<string, unknown>;
+  occurred_at: string | null;
+  captured_at: string;
+  updated_at: string;
+  visibility: 'private';
+  revision: number;
+  status: 'ready';
+  replayed: boolean;
+}
+
+export interface TextMemorySearchResponse {
+  memories: TextMemory[];
+  next_cursor: string | null;
+}
+
+export interface TextMemoryRevision {
+  revision: number;
+  kind: 'created' | 'corrected' | 'deleted';
+  changed_at: string;
+  snapshot: Record<string, unknown>;
+}
+
+export interface TextMemoryRevisionsResponse {
+  memory_id: string;
+  revisions: TextMemoryRevision[];
+  next_after_revision: number | null;
 }

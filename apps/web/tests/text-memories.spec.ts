@@ -52,7 +52,7 @@ test('saves only selected private content with accurate attribution and unknown 
     await respond(route, memory());
   });
   await page.goto('/?view=memories');
-  await expect(page.getByRole('heading', { name: 'Text memories' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Text memories', exact: true })).toBeVisible();
   await expect(page.getByText('Family sharing is not available for text memories yet.', { exact: false })).toBeVisible();
   await page.getByLabel('Selected content').fill(content);
   await page.getByLabel('Source', { exact: true }).selectOption('chat_excerpt');
@@ -132,7 +132,7 @@ test('opens sources, corrects with an expected revision and requires explicit de
   await page.getByRole('list', { name: 'Saved text memories' }).getByRole('button').click();
   await expect(page.getByRole('heading', { name: 'Memory detail' })).toBeVisible();
   await page.getByText('Original submitted content', { exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Memory detail' }).locator('..').locator('..').getByText(content, { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Memory detail' }).locator('details').getByText(content, { exact: true })).toBeVisible();
   await page.getByLabel('Current content').fill('We met yesterday, not today.');
   await page.getByLabel('Reason for correction', { exact: false }).fill('Correcting the date.');
   await page.getByRole('button', { name: 'Save correction' }).click();

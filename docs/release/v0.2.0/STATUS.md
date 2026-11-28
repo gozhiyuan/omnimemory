@@ -1,24 +1,48 @@
 # v0.2.0 Implementation Status
 
 **Updated:** 2026-11-28.
-**Release state:** In development. No full-release completion, home deployment, or household readiness is claimed here.
-**Reviewed/current starting main:** `58b4081fd02fb722185d7d0f821262ea89bd4564`.
 
-The user authorized implementation and PR submission. The initial parallel batch is in progress; the coordinator must replace provisional statuses below with exact commits, PR links, and validation results after integration.
+**Release state:** First implementation batch submitted for review; the complete v0.2.0 release remains in development.
 
-## Initial batch
+**Starting main:** `58b4081fd02fb722185d7d0f821262ea89bd4564`.
 
-| Work | Status at documentation handoff | Planned evidence |
+Four PRs implement the first bounded slice. All new implementation documentation, contracts, PR descriptions, and release handoff material are English. No household production data, main-branch merge, network exposure, or release deployment was performed.
+
+## Submitted PRs
+
+| PR | Result | Current review boundary |
 |---|---|---|
-| English target release plan and handoff contracts | Drafted for review | Section/task/AC/link preservation; English-only prose check |
-| OIDC identity binding/auth defaults/API-key scope enforcement | Implementation in progress | Identity collision/issuer/scope negative cases; migration tests |
-| Storage signing and upload/ingest ownership | Implementation in progress | Owned legacy keys, originals/artifacts/attachments, forged key/cross-user/batch denials |
-| Private selective text capture/lifecycle | Implementation in progress | Route tests plus isolated real-Postgres transactions/idempotency/revisions/tombstones |
-| Minimal MCP and memory text web integration | Implementation in progress | Protocol/permission checks; production web build; actual client support recorded separately |
-| Standalone production home runtime | Implementation in progress | Config/script checks; actual containers/Mac/network checks separately recorded |
-| PRs | Pending coordinator submission | PR URLs, dependency order, commit SHAs, checks |
+| [#15: English release plan](https://github.com/gozhiyuan/omnimemory/pull/15) | Complete target plan, contracts, ownership, decisions, and this evidence log | Independent documentation; preserves all 34 acceptance criteria |
+| [#16: Security foundation](https://github.com/gozhiyuan/omnimemory/pull/16) | Explicit OIDC issuer/subject bindings, secure defaults, granular key scopes, database-owned signing, browser/OpenClaw/device reference validation | 177 API tests passed in CI, including five real PostgreSQL cases; Family grants remain separate |
+| [#17: Home runtime](https://github.com/gozhiyuan/omnimemory/pull/17) | Standalone production gateway, managed services, internal data ports, persistent broker, SSD startup identity/mount checks, optional text/MCP settings | Host tests, Compose configuration, AMD64 gateway build, and rendered Nginx configuration verified; actual home Mac/phones remain untested |
+| [#18: Selected text memories](https://github.com/gozhiyuan/omnimemory/pull/18) | Private sourced text, safe retries, SQL search, corrections, tombstones, text changes, authenticated MCP, mobile browser | 232 API/protocol tests including 15 real PostgreSQL cases; four Chromium scenarios; private-only and not a complete media/text release |
 
-“In progress” is not a passed acceptance criterion. Feature owners and the coordinator must update this file with actual evidence rather than inferring success from a planned test.
+## Review and integration order
+
+Review may proceed concurrently. Merge #16 before #17 and #18; those two PRs target the security branch so their diffs show only the dependent capabilities. Retarget them to main after the foundation is merged. #15 is independent. These instructions do not authorize a merge or deployment.
+
+A local integration branch combined all four workstreams without conflicts. The combined local suite passed **230 tests**, with **15 PostgreSQL cases skipped locally** because this execution environment cannot start a database socket. Those same database cases ran successfully in CI; skips are never counted as passes.
+
+## Verified evidence
+
+| Level | Result | Exact evidence and limits |
+|---|---|---|
+| English target plan | Passed preservation/structure checks | 110 numbered sections, 93 original task/security/AC IDs, 42 unique reference URLs, 34 ordered ACs; balanced Markdown and English prose |
+| Security API/PostgreSQL | **177 passed** | [Run 46194926367](https://github.com/gozhiyuan/omnimemory/actions/runs/46194926367), head `19db6b42d52300026bd9088763dad9aeb0cc8ff7`; two identity/migration and three storage PostgreSQL cases executed |
+| Capture API/protocol/PostgreSQL | **232 passed** | [Run 46195943868](https://github.com/gozhiyuan/omnimemory/actions/runs/46195943868), head `9f7f95d3937a2357d6aba9b3ff466d2808125e63`; includes all 15 PostgreSQL integration cases |
+| Chromium memory page | **Four passed** | [Run 46195943863](https://github.com/gozhiyuan/omnimemory/actions/runs/46195943863), same capture head; selected-content attribution, retry key reuse, correction/deletion, and 360px navigation using synthetic API responses |
+| MCP HTTP transport | **Seven tests passed** | Actual SDK initialization/discovery/calls, per-request identities/scopes, disabled flags, owner/Family rejection, Host/Origin protection, DST day bounds; domain fixtures are distinct from actual assistant accounts |
+| Production web build | Passed locally and in PR CI | Local CSS compilation replaces runtime CDN dependencies; sentinel check confirmed server model credentials do not enter the bundle |
+| CLI build | Passed locally | `npm ci --ignore-scripts --no-audit --no-fund` and `npm run build` in `apps/cli` |
+| Home startup safeguards | **13 passed** | Missing directory/mount, identity mismatch, capacity, unsafe env input, and refusal before Docker; fixtures isolated from API environment variables |
+| Home Compose/gateway | Passed at current runtime head | [Run 46196085800](https://github.com/gozhiyuan/omnimemory/actions/runs/46196085800), head `849a08b07dbe4c4153adcf7eac5ae2144d8df4c0`; quiet Compose validation, AMD64 production gateway build, rendered Nginx configuration |
+| Combined local integration | **230 passed, 15 skipped** | `PYTHONPATH=services/api <test-python> -m pytest services/api/tests tests/home -q`; all workstreams combined; no home instance used |
+| Full container stack / ARM64 / actual Mac | Not verified | Gateway validation does not establish the API/worker/storage stack on Apple Silicon |
+| Tailscale / phone cellular / OAuth | Not verified on actual household hardware | No tailnet, tunnel, disk migration, or production configuration was changed |
+| Actual ChatGPT/Claude/mobile connection | Not established | SDK protocol checks do not establish account-specific OAuth/client support or cloud reachability |
+| Actual Notion/Obsidian writes | Not performed | Core contains no text-tool or health credentials; external recipes remain separate |
+
+The initial browser runner was unsupported by the locked Playwright version; pinning Ubuntu 24.04 resolved installation. CI then identified two ambiguous test locators; exact heading/original-content-region selectors resolved them. The final recorded browser run passed all four scenarios. These corrections did not weaken the assertions.
 
 ## Remaining full-release work
 
@@ -39,25 +63,10 @@ This first batch does not complete the P0/P1 release. In particular, keep the fo
 
 P2 remains separate: Cloudflare access, Takeout labels, local/multimodal embedding experiments, related-memory UI, other MCP writes, and manual full-chat export importer.
 
-## Validation log
+## Resuming implementation
 
-| Level | Result | Evidence/limitation |
-|---|---|---|
-| Historical baseline CI | Previously passed at reviewed main | [Historical run](https://github.com/gozhiyuan/omnimemory/actions/runs/21773418829); not evidence for new changes |
-| Current documentation | Passed preservation/structure checks | All 110 numbered sections, 93 task/security/AC IDs, 42 unique reference URLs, 34 ordered ACs retained; all five docs have English-only prose, balanced fences, consistent tables |
-| Current unit/route tests | Pending coordinator result | Record exact command/count/failures after integration |
-| Real Postgres integration | Pending coordinator result | Must identify isolated database and actual result; a skip is not a pass |
-| Production web build | Pending coordinator result | Record build result against integrated code |
-| Compose/container operation | Unverified until explicitly run | Config parsing alone is insufficient |
-| Actual home Mac/SSD/Tailscale/phones | Not performed by documentation workstream | Requires appropriate hardware/access |
-| Actual ChatGPT/Claude/mobile connection | Not established by documentation | Protocol compliance does not prove product/account support |
-| Actual Notion/Obsidian writes | Not performed by this core implementation | No core text-tool credentials; fixtures and real writes are separate |
-| Production deployment/main merge/release | Not authorized or performed | PR review is the current delivery target |
-
-## Resuming work
-
-1. Read PLAN, CONTRACTS, OWNERSHIP, DECISIONS, current branch/PR state, and this evidence log.
-2. Preserve completed work and user changes; do not restart from the historical baseline blindly.
-3. Inspect actual implemented schemas and update contract differences explicitly.
-4. Finish dependencies and meaningful checks; update per-task status with SHAs/results/limitations.
-5. Submit or update coherent reviewable PRs without merging/deploying solely because this plan describes future gates.
+1. Read PLAN, CONTRACTS, OWNERSHIP, DECISIONS, this evidence log, and the live PR state.
+2. Preserve existing implementation and user changes; do not restart from the historical baseline.
+3. Follow the dependency order, update shared contracts explicitly, and continue the remaining release tasks.
+4. Use synthetic fixtures and isolated databases. Record actual models, services, devices, client support, and unresolved gaps separately.
+5. Update the evidence log and PR descriptions after relevant changes. Do not infer household readiness from unit tests or gateway builds.

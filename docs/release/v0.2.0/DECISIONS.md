@@ -24,13 +24,16 @@
 | D-18 | Parallel work, dependency-aware integration | Isolated worktrees/owners/resources; coherent PRs, shared-file single owner |
 | D-19 | English-first documentation | All new/updated docs, implementation notes, and PR prose in English; unrelated historical docs need not be rewritten in this batch |
 | D-20 | Implement and submit PRs now | Supersedes earlier document-only authorization; no implied protected-branch merge, production deployment, public exposure, or release publication |
+| D-21 | Granular new credentials separate ingest from mutation | `memory:write` alone cannot correct/delete/reprocess/manage devices; historical broad `write` remains an explicit compatibility exception |
+| D-22 | First text slice uses private SQL storage/search and text-only changes | `ready` does not imply embeddings or unified media/text retrieval; full-release integration remains open |
+| D-23 | Issued upload ownership is recorded | User-shaped key prefixes alone cannot authorize forged storage references |
 
 ## Implementation choices that must remain explicit
 
 - A bounded dedicated text-memory model is acceptable as a first slice if it preserves source/provenance semantics. It must not be mistaken for complete integration with the existing media timeline, graph, or retrieval pipeline.
-- Direct Postgres text search may make a first text save immediately searchable without invoking a cloud model. Do not claim embeddings, cross-modal ranking, or unified event associations unless actually implemented and tested.
+- The integrated first text slice uses direct Postgres text search, making a save searchable without invoking a cloud model. Do not claim embeddings, cross-modal ranking, or unified event associations unless actually implemented and tested.
 - Redis persistence reduces broker-loss risk but does not satisfy the planned database job/outbox guarantees by itself.
-- Scope aliases may preserve existing read/write keys, but compatibility must never broaden read-only permissions or let a key mint stronger credentials.
+- Historical read/write aliases preserve compatibility: old `write` is broad, while new defaults are read-only and new granular `memory:write` is ingest/upload only. Compatibility must never broaden read-only permissions or let a key mint stronger credentials.
 - Legacy identity migration must be explicit. Rejecting an unsafe automatic email link is preferable to silently assigning an existing user's data to a new identity.
 - Tests with fixtures, real Postgres, real infrastructure, real models, actual phones, and actual assistant accounts are distinct evidence levels and must be reported separately.
 

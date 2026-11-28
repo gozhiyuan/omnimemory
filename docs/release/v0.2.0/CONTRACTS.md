@@ -1,6 +1,6 @@
 # v0.2.0 Implementation Contracts
 
-**Revision:** 2026-11-28, initial parallel implementation agreement.
+**Revision:** 2026-11-28, first-batch integration checkpoint.
 **Scope:** Shared invariants for the first implementation batch. The complete target remains [PLAN.md](PLAN.md). Endpoint schemas in implemented OpenAPI/tool definitions are authoritative; this file must be updated when those contracts change.
 
 ## Identity and credentials
@@ -9,14 +9,16 @@
 - OIDC identity is the validated issuer/subject pair. Do not silently link a new identity to an existing account by an unverified email address or a UUID-shaped subject.
 - Authentication is enabled by default. Shared local development identity requires an explicit insecure-development opt-in and must not be represented as multi-user isolation.
 - `auth.require_scope(user, required_scope)` is the shared synchronous scope check. Root owns its implementation and compatibility aliases for existing read/write API keys.
+- New API keys default to read access. Granular capabilities are `memory:read`, `memory:write` for ingestion/upload, `memory:correct` for corrections, `memory:delete` for deletion, `memory:reprocess` for reruns, and `device:manage` for device administration. Possessing `memory:write` alone does not grant correction, deletion, reprocessing, or device management.
+- Historical `read`/`write` scopes remain compatibility aliases; the old `write` scope remains broad. Preserve that distinction in migration guidance and prefer newly issued granular credentials for least-privilege assistant use.
 - Read-only credentials cannot use ingest/correction/deletion/reprocessing or mint more powerful credentials. Scope errors are server-side failures, not prompt conventions.
 - Independent routes that already validate device credentials must keep their device authentication boundary; browser authentication changes must not create a bypass.
 
 ## Object access
 
-- New browser upload keys are owner-scoped under `users/{user_id}/uploads/`.
+- New browser upload keys are owner-scoped under `users/{user_id}/uploads/` and registered in an `UploadObject` ownership ledger. A matching namespace alone is not proof that the user was issued the object.
 - Filename/prefix inputs cannot select a different owner, escape a namespace, or act as an arbitrary URL/file path.
-- Signing a download requires a database-backed ownership decision for the original, derived artifact, or chat attachment. Unknown and unauthorized objects have indistinguishable denial behavior.
+- Signing a download requires a database-backed ownership decision for a registered upload, original, derived artifact, or chat attachment. Unknown and unauthorized objects have indistinguishable denial behavior.
 - Existing owned legacy keys remain readable through their database ownership records. Do not rewrite/delete legacy data to fix authorization.
 - Single and batch ingestion validate storage references before creating source items or dispatching tasks; batch errors are reported per item.
 - Storage ownership checks are not completion of Family sharing. Full household grants must later enter the same access policy.
@@ -26,20 +28,20 @@
 - Capture is a bounded memory operation, not a conversation listener, all-chat sync, or a Notion writer.
 - The initial batch is **private-only**. Reject Family visibility until grants are implemented; do not silently downgrade a Family request to private.
 - Root owns the capability settings `text_capture_enabled` (default false) and `text_capture_max_chars` (initial agreed default 20,000), auth integration, route registration, and MCP/web adapters. The domain owner owns the published request/response schema.
-- The core route is `POST /memory/ingest`. Planned first-batch domain routes are `GET /memory/items/{id}`, `POST /memory/items/search`, `GET /memory/changes`, `PATCH /memory/items/{id}`, and `DELETE /memory/items/{id}`. Only claim implemented endpoints after integration.
+- Integrated domain routes are `POST /memory/ingest`, `GET /memory/items/{id}`, `POST /memory/items/search`, `GET /memory/changes`, `PATCH /memory/items/{id}`, and `DELETE /memory/items/{id}`. Local checks are recorded in STATUS; publication/CI/client status remains a separate claim.
 - Preserve content form, author role, originating app, optional source references, original event time/uncertainty, server capture time, and derived lineage. Assistant paraphrases are never user quotes; storing a statement is not independent verification of its truth.
 - Event time, when supplied, must be timezone-aware. Unknown time is allowed and must not be silently replaced by capture time as a claimed event fact.
 - No source URL is fetched as a side effect of capture.
 - Enforce user-scoped idempotency transactionally in Postgres. Repeating a key/payload returns the same result; different payload with the same key returns conflict. Cross-user equality is not exposed.
-- A successful durable save has a stable ID/revision and an accurate processing/searchability state. If the first slice searches directly in Postgres, describe that accurately rather than claiming a Qdrant embedding was created.
-- Every lookup, search, change feed, correction, export, and deletion enforces owner visibility.
-- Corrections preserve provenance/revision semantics. Tombstones prevent normal retry/reimport from resurrecting deleted content and do not retain forgotten body text.
+- A successful durable save has a stable ID/revision and an accurate processing/searchability state. The first text slice stores private text in dedicated tables and is immediately searchable through SQL, so `ready` describes SQL retrieval; no embedding or Qdrant indexing is performed by text capture.
+- Every lookup, search, change feed, correction, export, and deletion must enforce owner visibility. The integrated `/memory/changes` feed covers text memories only; unified media/text changes and generic export remain full-release work.
+- Text correction routes require `memory:correct`; deletion requires `memory:delete`. Ingest-only `memory:write` credentials cannot invoke either. Corrections preserve provenance/revision semantics. Tombstones prevent normal retry/reimport from resurrecting deleted content and do not retain forgotten body text.
 - Dedicated text-domain tables are acceptable for the bounded first slice when they preserve source/assertion semantics and do not create an authoritative contact/journal/chat product. Document integration gaps with media timeline and unified retrieval.
 
 ## MCP
 
 - MCP is a thin adapter to authorized domain operations, not a second persistence or permissions layer.
-- Default tools are read-only. P1 text `ingest_memory` is independently enabled and requires write authorization; other MCP writes remain P2.
+- Default tools are read-only. P1 text `ingest_memory` requires both `text_capture_enabled` and the independent `mcp_text_capture_enabled` switch plus `memory:write`. The minimal MCP save tool does not expose correction/deletion/reprocessing even if other API capabilities exist; those MCP writes remain P2.
 - Tool discovery/annotations never replace authorization during execution.
 - Calls contain bounded arguments. No arbitrary SQL, shell, local path, or URL downloader is exposed.
 - Protocol tests and a real local client are distinct from actual ChatGPT/Claude/mobile account support. Record each separately.
@@ -62,6 +64,8 @@
 | Auth, settings, app/router registration, shared models, CI | Root/coordinator | Workers request changes; no concurrent edits |
 | Migration `014` | Root/coordinator | Identity/security foundation |
 | Migration `015` | Text-capture owner | Selective text memory; coordinate before changing number/schema |
+| Migration `016` | Root/coordinator integration | UploadObject ownership ledger |
+| Migration `017` | Root/coordinator | Device owner binding |
 | Existing dependency locks | Root/coordinator | No independent lockfile regeneration |
 | Release documentation | Documentation owner, then coordinator | Preserve English-first source and update evidence after integration |
 

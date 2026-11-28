@@ -1,0 +1,203 @@
+# Standalone home profile. Run scripts/home_up.py after configuring .env.home.
+# Never combine this file with the development docker-compose.yml.
+name: omnimemory-home
+
+x-api-environment: &api-environment
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-omnimemory}
+  POSTGRES_USER: ${POSTGRES_USER:-omnimemory}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.home}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.home}@redis:6379/0
+  QDRANT_URL: http://qdrant:6333
+  QDRANT_COLLECTION: ${QDRANT_COLLECTION:-omnimemory-items}
+  STORAGE_PROVIDER: s3
+  S3_ENDPOINT_URL: http://rustfs:9000
+  S3_PUBLIC_URL: ${OMNI_PUBLIC_BASE_URL:?Set OMNI_PUBLIC_BASE_URL}/objects
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}
+  S3_REGION: us-east-1
+  S3_FORCE_PATH_STYLE: "true"
+  BUCKET_ORIGINALS: ${BUCKET_ORIGINALS:-originals}
+  AUTH_ENABLED: "true"
+  ALLOW_INSECURE_DEV_AUTH: "false"
+  OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
+  OIDC_JWKS_URL: ${OIDC_JWKS_URL:?Set OIDC_JWKS_URL}
+  OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set OIDC_AUDIENCE}
+  OIDC_USER_ID_CLAIM: sub
+  OIDC_EMAIL_CLAIM: email
+  OIDC_NAME_CLAIM: name
+  WEB_APP_URL: ${OMNI_PUBLIC_BASE_URL}/
+  CORS_ALLOW_ORIGINS: '["${OMNI_PUBLIC_BASE_URL}"]'
+  DEVICE_TOKEN_SECRET: ${DEVICE_TOKEN_SECRET:?Set DEVICE_TOKEN_SECRET}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GOOGLE_PHOTOS_CLIENT_ID: ${GOOGLE_PHOTOS_CLIENT_ID:-}
+  GOOGLE_PHOTOS_CLIENT_SECRET: ${GOOGLE_PHOTOS_CLIENT_SECRET:-}
+  GOOGLE_PHOTOS_REDIRECT_URI: ${OMNI_PUBLIC_BASE_URL}/api/integrations/google/photos/callback
+  TEXT_CAPTURE_ENABLED: ${TEXT_CAPTURE_ENABLED:-false}
+  AGENT_ENABLED: "false"
+  OPENCLAW_ENABLED: "false"
+  PIPELINE_LOG_DETAILS: "false"
+
+x-api-service: &api-service
+  image: omnimemory-home-api:local
+  build:
+    context: ./services/api
+  environment: *api-environment
+  networks: [home]
+  init: true
+
+services:
+  postgres:
+    image: ${OMNI_POSTGRES_IMAGE:-postgres:15-alpine}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-omnimemory}
+      POSTGRES_USER: ${POSTGRES_USER:-omnimemory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [home]
+
+  redis:
+    image: ${OMNI_REDIS_IMAGE:-valkey/valkey:7-alpine}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command:
+      - sh
+      - -ec
+      - 'exec valkey-server --appendonly yes --appendfsync everysec --requirepass "$${REDIS_PASSWORD}"'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$${REDIS_PASSWORD}" valkey-cli ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [home]
+
+  qdrant:
+    image: ${OMNI_QDRANT_IMAGE:-qdrant/qdrant:latest}
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+    networks: [home]
+
+  rustfs:
+    image: ${OMNI_RUSTFS_IMAGE:-rustfs/rustfs:latest}
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - type: bind
+        source: ${OMNI_MEDIA_DIRECTORY:?Set OMNI_MEDIA_DIRECTORY}
+        target: /data
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    networks: [home]
+
+  storage-init:
+    <<: *api-service
+    command: [uv, run, python, /home-init/init_storage.py]
+    volumes:
+      - ./orchestration/home/init_storage.py:/home-init/init_storage.py:ro
+    depends_on:
+      rustfs:
+        condition: service_started
+    restart: "no"
+
+  migrate:
+    <<: *api-service
+    command: [uv, run, python, -m, app.db.migrator]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *api-service
+    # Migrations belong exclusively to the migrate job, not to every API replica.
+    command: [uv, run, uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --no-access-log]
+    healthcheck:
+      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+
+  worker:
+    <<: *api-service
+    command: [uv, run, celery, -A, app.celery_app.celery_app, worker, --loglevel=warning, --concurrency=2]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 2m
+
+  beat:
+    <<: *api-service
+    command: [uv, run, celery, -A, app.celery_app.celery_app, beat, --loglevel=warning, --schedule=/var/lib/celery/celerybeat-schedule]
+    volumes:
+      - beat-data:/var/lib/celery
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: ./apps/web
+      args:
+        VITE_API_URL: /api
+        VITE_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
+        VITE_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+        VITE_OIDC_REDIRECT_URI: ${OMNI_PUBLIC_BASE_URL}/
+        VITE_OIDC_AUTH_URL: ${OIDC_AUTH_URL:?Set OIDC_AUTH_URL}
+        VITE_OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:?Set OIDC_TOKEN_URL}
+        VITE_OIDC_LOGOUT_URL: ${OIDC_LOGOUT_URL:-}
+        VITE_OIDC_POST_LOGOUT_REDIRECT_URI: ${OMNI_PUBLIC_BASE_URL}/
+    environment:
+      BUCKET_ORIGINALS: ${BUCKET_ORIGINALS:-originals}
+      NGINX_ENVSUBST_FILTER: ^BUCKET_ORIGINALS$
+    volumes:
+      - ./orchestration/home/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "127.0.0.1:${OMNI_HTTP_PORT:-8080}:80"
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1/gateway-health]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [home]
+
+networks:
+  home:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  qdrant-data:
+  beat-data:

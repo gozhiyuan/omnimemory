@@ -1,0 +1,49 @@
+name: Home runtime
+
+on:
+  push:
+    paths:
+      - .github/workflows/home-runtime.yml
+      - compose.home.yml
+      - .env.home.example
+      - apps/web/**
+      - orchestration/home/**
+      - scripts/home_*.py
+      - tests/home/**
+  pull_request:
+    paths:
+      - .github/workflows/home-runtime.yml
+      - compose.home.yml
+      - .env.home.example
+      - apps/web/**
+      - orchestration/home/**
+      - scripts/home_*.py
+      - tests/home/**
+
+permissions:
+  contents: read
+
+jobs:
+  home-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check host startup safeguards
+        run: python3 -m unittest discover -s tests/home -v
+      - name: Validate standalone Compose configuration
+        run: docker compose --env-file .env.home.example -f compose.home.yml config --quiet
+      - name: Build production gateway with synthetic public configuration
+        run: docker compose --env-file .env.home.example -f compose.home.yml build gateway
+      - name: Validate rendered Nginx routing configuration
+        run: |
+          docker run --rm \
+            --add-host api:127.0.0.1 \
+            --add-host rustfs:127.0.0.1 \
+            -e BUCKET_ORIGINALS=originals \
+            -e 'NGINX_ENVSUBST_FILTER=^BUCKET_ORIGINALS$' \
+            -v "$GITHUB_WORKSPACE/orchestration/home/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro" \
+            omnimemory-home-gateway nginx -t

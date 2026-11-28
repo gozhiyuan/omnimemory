@@ -9,14 +9,16 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import get_current_user_id
+from ..auth import AuthUser, get_current_user, require_scope
 from ..config import get_settings
 from ..db.models import SourceItem, User
 from ..db.session import get_session
+from ..db.storage_models import UploadObject
+from ..storage_access import require_owned_ingest
 from ..tasks.process_item import process_item
-
 
 router = APIRouter()
 
@@ -136,16 +138,19 @@ def _build_payload(request: IngestRequest, item_id: UUID, user_id: UUID) -> dict
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest_item(
     request: IngestRequest,
-    user_id: UUID = Depends(get_current_user_id),
+    user: AuthUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> IngestResponse:
     """Persist the source item and enqueue processing."""
 
+    require_scope(user, "memory:write")
+    user_id = user.id
     settings = get_settings()
     validation_error = _validate_ingest_request(request, settings)
     if validation_error:
         status_code, detail = validation_error
         raise HTTPException(status_code=status_code, detail=detail)
+    await require_owned_ingest(session, user_id, request.storage_key, request.user_id)
 
     user = await session.get(User, user_id)
     if user is None:
@@ -171,6 +176,12 @@ async def ingest_item(
         processing_status="pending",
     )
     session.add(source_item)
+    # The persisted source replaces the temporary upload ownership record.
+    # A later source deletion must not leave a reservation that restores access.
+    await session.execute(delete(UploadObject).where(
+        UploadObject.storage_key == request.storage_key,
+        UploadObject.user_id == user_id,
+    ))
     await session.commit()
 
     payload = _build_payload(request, item_id, user_id)
@@ -183,11 +194,13 @@ async def ingest_item(
 @router.post("/ingest/batch", response_model=BatchIngestResponse)
 async def ingest_batch(
     request: BatchIngestRequest,
-    user_id: UUID = Depends(get_current_user_id),
+    user: AuthUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> BatchIngestResponse:
     """Persist source items in bulk and enqueue processing per item."""
 
+    require_scope(user, "memory:write")
+    user_id = user.id
     settings = get_settings()
     if not request.items:
         raise HTTPException(status_code=400, detail="Batch payload must include at least one item")
@@ -200,13 +213,17 @@ async def ingest_batch(
     results: list[Optional[BatchIngestItemResponse]] = [None] * len(request.items)
     valid_entries: list[tuple[int, IngestRequest]] = []
     for index, item in enumerate(request.items):
-        normalized = item.model_copy(update={"user_id": user_id})
-        error = _validate_ingest_request(normalized, settings)
+        error = _validate_ingest_request(item, settings)
         if error:
             _, detail = error
             results[index] = BatchIngestItemResponse(index=index, status="rejected", error=detail)
             continue
-        valid_entries.append((index, normalized))
+        try:
+            await require_owned_ingest(session, user_id, item.storage_key, item.user_id)
+        except HTTPException as exc:
+            results[index] = BatchIngestItemResponse(index=index, status="rejected", error=exc.detail)
+            continue
+        valid_entries.append((index, item))
 
     source_items: list[SourceItem] = []
     if valid_entries:
@@ -236,6 +253,10 @@ async def ingest_batch(
                 )
             )
         session.add_all(source_items)
+        await session.execute(delete(UploadObject).where(
+            UploadObject.storage_key.in_([item.storage_key for _, item in valid_entries]),
+            UploadObject.user_id == user_id,
+        ))
         await session.commit()
 
         for (index, item), source_item in zip(valid_entries, source_items):

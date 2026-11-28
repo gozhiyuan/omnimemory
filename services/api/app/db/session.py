@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import AsyncIterator
 
 from sqlalchemy import text
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from ..config import get_settings
@@ -16,9 +17,10 @@ def build_async_engine() -> AsyncEngine:
     """Create a new async SQLAlchemy engine."""
 
     settings = get_settings()
-    url = (
-        f"postgresql+asyncpg://{settings.postgres_user}:{settings.postgres_password}"
-        f"@{settings.postgres_host}:{settings.postgres_port}/{settings.postgres_db}"
+    url = URL.create(
+        "postgresql+asyncpg", username=settings.postgres_user,
+        password=settings.postgres_password, host=settings.postgres_host,
+        port=settings.postgres_port, database=settings.postgres_db,
     )
     return create_async_engine(url, future=True, echo=False)
 

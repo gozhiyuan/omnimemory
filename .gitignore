@@ -2,6 +2,7 @@
 .env
 .env.dev
 .env.local
+.env.home
 .venv/
 
 # Python caches

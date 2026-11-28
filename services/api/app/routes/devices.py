@@ -2,29 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import secrets
 from datetime import date, datetime, timedelta, timezone
+from enum import Enum
 from typing import Optional
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from enum import Enum
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import get_current_user_id
 from ..config import get_settings
 from ..db.models import Device, SourceItem, User
 from ..db.session import get_session
+from ..db.storage_models import UploadObject
 from ..routes.storage import sanitize_filename
 from ..storage import get_storage_provider
+from ..storage_access import validate_object_key
 from ..tasks.process_item import process_item
-
 
 router = APIRouter()
 
@@ -107,9 +109,9 @@ class DeviceItemType(str, Enum):
 
 
 class UploadUrlRequest(BaseModel):
-    filename: str = Field(..., description="Original filename for key generation")
-    content_type: str = Field(default="image/jpeg", description="MIME type")
-    seq: Optional[int] = Field(default=None, ge=0, description="Optional sequence id for stable object_key")
+    filename: str = Field(..., min_length=1, max_length=512, description="Original filename for key generation")
+    content_type: str = Field(default="image/jpeg", min_length=1, max_length=128, description="MIME type")
+    seq: Optional[int] = Field(default=None, ge=0, description="Optional sequence id bound to this upload")
     path_date: Optional[date] = Field(default=None, description="Optional date for path prefix (YYYY-MM-DD)")
 
 
@@ -245,6 +247,7 @@ async def activate_device(
 async def get_device_upload_url(
     request: UploadUrlRequest,
     device: Device = Depends(_get_current_device),
+    session: AsyncSession = Depends(get_session),
 ) -> UploadUrlResponse:
     settings = get_settings()
     storage = get_storage_provider()
@@ -254,23 +257,33 @@ async def get_device_upload_url(
     path_date = request.path_date or datetime.now(timezone.utc).date()
     prefix = f"{prefix}/{path_date:%Y/%m/%d}"
 
-    if request.seq is not None:
-        key = f"{prefix}/{request.seq}-{safe_name}"
-    else:
-        key = f"{prefix}/{uuid4()}-{safe_name}"
+    # Always use a fresh key: a repeated signing request must not overwrite an
+    # original already ingested under this sequence number.
+    seq_label = f"{request.seq}-" if request.seq is not None else ""
+    key = f"{prefix}/{seq_label}{uuid4()}-{safe_name}"
 
-    signed = storage.get_presigned_upload(key, request.content_type, settings.presigned_url_ttl_seconds)
+    signed = await asyncio.to_thread(
+        storage.get_presigned_upload, key, request.content_type, settings.presigned_url_ttl_seconds
+    )
     if not signed.get("url"):
         raise HTTPException(status_code=501, detail="Presigned upload URL not implemented for current provider.")
 
     upload_host, upload_port, upload_path = _split_upload_url(signed["url"])
-    object_key = signed.get("key", key)
+    session.add(UploadObject(
+        storage_key=key,
+        user_id=device.user_id,
+        device_id=device.id,
+        device_seq=request.seq,
+        purpose="uploads",
+        content_type=request.content_type,
+    ))
+    await session.commit()
 
     return UploadUrlResponse(
         upload_host=upload_host,
         upload_port=upload_port,
         upload_path=upload_path,
-        object_key=object_key,
+        object_key=key,
         upload_headers=signed.get("headers", {}),
     )
 
@@ -281,12 +294,40 @@ async def ingest_device_item(
     device: Device = Depends(_get_current_device),
     session: AsyncSession = Depends(get_session),
 ) -> DeviceIngestResponse:
-    settings = get_settings()
+    validate_object_key(request.object_key)
+    if not request.object_key.startswith(f"devices/{device.id}/"):
+        raise HTTPException(status_code=404, detail="Storage object not found")
     existing = await session.execute(
-        select(SourceItem).where(SourceItem.device_id == device.id, SourceItem.device_seq == request.seq)
+        select(SourceItem).where(
+            SourceItem.user_id == device.user_id,
+            SourceItem.device_id == device.id,
+            SourceItem.device_seq == request.seq,
+        )
     )
     existing_item = existing.scalar_one_or_none()
+    if existing_item and existing_item.storage_key == request.object_key:
+        return DeviceIngestResponse(status="duplicate", item_id=str(existing_item.id))
+
+    reservation = await session.execute(select(UploadObject).where(
+        UploadObject.storage_key == request.object_key,
+        UploadObject.user_id == device.user_id,
+        UploadObject.device_id == device.id,
+        UploadObject.purpose == "uploads",
+        or_(UploadObject.device_seq.is_(None), UploadObject.device_seq == request.seq),
+    ))
+    if reservation.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Storage object not found")
+
     if existing_item:
+        # A device may upload a fresh key after losing the original ingest ACK.
+        # A verified new reservation permits a duplicate response, never an
+        # overwrite or a second source alias for that sequence.
+        await session.execute(delete(UploadObject).where(
+            UploadObject.storage_key == request.object_key,
+            UploadObject.user_id == device.user_id,
+            UploadObject.device_id == device.id,
+        ))
+        await session.commit()
         return DeviceIngestResponse(status="duplicate", item_id=str(existing_item.id))
 
     user = await session.get(User, device.user_id)
@@ -331,6 +372,11 @@ async def ingest_device_item(
         processing_status="pending",
     )
     session.add(source_item)
+    await session.execute(delete(UploadObject).where(
+        UploadObject.storage_key == request.object_key,
+        UploadObject.user_id == device.user_id,
+        UploadObject.device_id == device.id,
+    ))
     await session.commit()
 
     payload = {

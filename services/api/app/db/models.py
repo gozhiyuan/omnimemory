@@ -47,6 +47,19 @@ class User(Base):
     items: Mapped[list["SourceItem"]] = relationship(back_populates="user")
 
 
+class UserIdentity(Base):
+    """An administrator-reviewable OIDC binding independent of profile email."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (UniqueConstraint("issuer", "subject", name="user_identities_issuer_subject_key"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    issuer: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+
 class Device(Base):
     __tablename__ = "devices"
     __table_args__ = (

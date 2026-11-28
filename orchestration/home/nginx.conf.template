@@ -1,0 +1,60 @@
+# Compose substitutes only BUCKET_ORIGINALS. Nginx request variables stay intact.
+map $args $has_object_signature {
+    default 0;
+    ~*(^|&)X-Amz-Signature=[a-f0-9]+(&|$) 1;
+    ~*(^|&)Signature=[^&]+(&|$) 1;
+}
+
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 1g;
+    server_tokens off;
+
+    # Paths and query strings can contain personal data, OAuth codes or signatures.
+    access_log off;
+    error_log /dev/stderr crit;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control "no-store" always;
+
+    location = /gateway-health {
+        return 204;
+    }
+
+    location /api/ {
+        proxy_pass http://api:8000/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    # Only the configured private bucket is reachable, and only with a signature.
+    # Restore the signed internal path and Host before S3 validates the signature.
+    location /objects/${BUCKET_ORIGINALS}/ {
+        if ($has_object_signature = 0) { return 403; }
+        limit_except GET HEAD PUT { deny all; }
+        rewrite ^/objects/(.*)$ /$1 break;
+        proxy_pass http://rustfs:9000;
+        proxy_http_version 1.1;
+        proxy_set_header Host rustfs:9000;
+        proxy_set_header Authorization "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    location /objects/ {
+        return 404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

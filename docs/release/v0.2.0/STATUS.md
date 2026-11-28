@@ -2,7 +2,7 @@
 
 **Updated:** 2026-11-28.
 
-**Release state:** First implementation batch submitted for review; the complete v0.2.0 release remains in development.
+**Release state:** v0.2.0 development is consolidated on `develop`. See the linked PRs for the first batch's merge history and checks.
 
 **Starting main:** `58b4081fd02fb722185d7d0f821262ea89bd4564`.
 
@@ -19,7 +19,7 @@ Four PRs implement the first bounded slice. All new implementation documentation
 
 ## Review and integration order
 
-Review may proceed concurrently. Merge #16 before #17 and #18; those two PRs target the security branch so their diffs show only the dependent capabilities. Retarget them to main after the foundation is merged. #15 is independent. These instructions do not authorize a merge or deployment.
+The first batch targets `develop`, with the English plan (#15) and security foundation (#16) preceding the dependent home-runtime (#17) and text-memory (#18) changes. Use `develop` as the base for subsequent capability branches and PRs. Review may proceed concurrently. The release PR targets `main` after the release gates pass.
 
 A local integration branch combined all four workstreams without conflicts. The combined local suite passed **230 tests**, with **15 PostgreSQL cases skipped locally** because this execution environment cannot start a database socket. Those same database cases ran successfully in CI; skips are never counted as passes.
 

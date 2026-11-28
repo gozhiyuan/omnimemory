@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavItem, View } from '../types';
-import { LayoutDashboard, MessageSquare, Image, Upload, Settings, LogOut, Moon, Sun, UserCircle } from 'lucide-react';
+import { LayoutDashboard, MessageSquare, Image, Upload, Settings, LogOut, Moon, Sun, NotebookPen } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -49,6 +49,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeView, onChangeVi
       { id: 'timeline', label: t('Timeline'), icon: <Image size={20} /> },
       { id: 'chat', label: t('Assistant'), icon: <MessageSquare size={20} /> },
       { id: 'upload', label: t('Ingest'), icon: <Upload size={20} /> },
+      { id: 'memories', label: t('Memories'), icon: <NotebookPen size={20} /> },
       { id: 'dashboard', label: t('Dashboard'), icon: <LayoutDashboard size={20} /> },
       { id: 'settings', label: t('Settings'), icon: <Settings size={20} /> },
     ],
@@ -94,9 +95,44 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeView, onChangeVi
   }, [settings.profile.photoKey]);
 
   return (
-    <div className="flex h-screen bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-dvh min-h-0 flex-col bg-white text-slate-900 md:flex-row dark:bg-slate-950 dark:text-slate-100">
+      <header className="shrink-0 border-b border-slate-200 bg-white px-3 pb-2 pt-3 md:hidden dark:border-slate-800 dark:bg-slate-950">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <span className="font-semibold tracking-tight">OmniMemory</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTheme((previous) => previous === 'dark' ? 'light' : 'dark')}
+              aria-label={t('Toggle dark mode')}
+              aria-pressed={theme === 'dark'}
+              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            {authEnabled && (
+              <button type="button" onClick={signOut} aria-label={t('Sign out')} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+                <LogOut size={18} />
+              </button>
+            )}
+          </div>
+        </div>
+        <nav aria-label="Mobile navigation" className="grid grid-cols-3 gap-1">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onChangeView(item.id)}
+              aria-current={activeView === item.id ? 'page' : undefined}
+              className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-lg px-1 py-2 text-xs font-medium ${activeView === item.id ? 'bg-primary-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      </header>
       {/* Sidebar */}
-      <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col flex-shrink-0 dark:bg-slate-950">
+      <aside className="hidden w-64 flex-shrink-0 flex-col bg-slate-900 text-slate-300 md:flex dark:bg-slate-950">
         <div className="p-6">
           <div className="flex items-center space-x-2 text-white mb-6">
             <div className="w-8 h-8 bg-primary-600 rounded-lg flex items-center justify-center font-bold text-lg">
@@ -107,11 +143,13 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeView, onChangeVi
           <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold mb-4 pl-2">
             {t('Menu')}
           </p>
-          <nav className="space-y-1">
+          <nav aria-label="Desktop navigation" className="space-y-1">
             {navItems.map((item) => (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => onChangeView(item.id)}
+                aria-current={activeView === item.id ? 'page' : undefined}
                 className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg transition-colors ${
                   activeView === item.id 
                     ? 'bg-primary-600 text-white shadow-md' 
@@ -177,7 +215,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeView, onChangeVi
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 overflow-hidden bg-slate-50 relative dark:bg-slate-900">
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-slate-50 dark:bg-slate-900">
         {children}
       </main>
     </div>

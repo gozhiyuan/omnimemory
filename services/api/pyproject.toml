@@ -27,7 +27,8 @@ dependencies = [
   "Pillow~=10.4",
   "pillow-heif~=0.16",
   "sqlalchemy[asyncio]~=2.0",
-  "asyncpg~=0.29"
+  "asyncpg~=0.29",
+  "mcp~=1.30.0"
 ]
 
 [project.optional-dependencies]

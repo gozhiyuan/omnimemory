@@ -824,11 +824,12 @@ Journal recipes can use fixtures in W1. External tool availability must not bloc
 - PRs are coherent capabilities, such as authorization, reliable ingestion, memory processing, retrieval/API, runtime, or MCP. Multiple draft PRs may be open concurrently.
 - A PR may contain related frontend/backend/tests; do not split mechanically by line count.
 - Integrate foundation first; record dependency SHA/contract rather than copying it into every branch.
-- Default to a single-owner `release/0.2-integration` branch; an established trunk/feature-flag strategy may be retained and documented.
-- Workers own their branches; coordinator owns integration. Do not have several AIs push the same integration branch.
+- Start capability branches from `develop` and target their PRs there. The coordinator keeps `develop` current and integrates dependencies before their callers.
+- Keep `main` as the release baseline. Open a `develop`-to-`main` release PR after the release gates pass.
+- Workers own their capability branches. The coordinator manages integration and verifies CI against the combined changes.
 - Choose merge or cherry-pick consistently; avoid duplicate integration and force-pushing active branches.
 - Publish updated SHA/contracts after integration and run affected checks. Flags cannot disable security checks.
-- Respect reviews/protection. This session authorizes PR creation; protected-branch merge and deployment/release remain separate.
+- Respect repository reviews and branch protection. Treat release review and household deployment as separate decisions.
 - Without remote access, keep implementing local commits/diffs and report the blocker rather than stopping independent work.
 
 Each PR records behavior, task IDs, API/schema, permissions, migration/rollback, actual validation, and unverified conditions.

@@ -1,0 +1,74 @@
+# v0.2.0 Implementation Contracts
+
+**Revision:** 2026-11-28, initial parallel implementation agreement.
+**Scope:** Shared invariants for the first implementation batch. The complete target remains [PLAN.md](PLAN.md). Endpoint schemas in implemented OpenAPI/tool definitions are authoritative; this file must be updated when those contracts change.
+
+## Identity and credentials
+
+- The authenticated server-side principal owns created resources. Client-supplied owner IDs do not establish identity or change ownership.
+- OIDC identity is the validated issuer/subject pair. Do not silently link a new identity to an existing account by an unverified email address or a UUID-shaped subject.
+- Authentication is enabled by default. Shared local development identity requires an explicit insecure-development opt-in and must not be represented as multi-user isolation.
+- `auth.require_scope(user, required_scope)` is the shared synchronous scope check. Root owns its implementation and compatibility aliases for existing read/write API keys.
+- Read-only credentials cannot use ingest/correction/deletion/reprocessing or mint more powerful credentials. Scope errors are server-side failures, not prompt conventions.
+- Independent routes that already validate device credentials must keep their device authentication boundary; browser authentication changes must not create a bypass.
+
+## Object access
+
+- New browser upload keys are owner-scoped under `users/{user_id}/uploads/`.
+- Filename/prefix inputs cannot select a different owner, escape a namespace, or act as an arbitrary URL/file path.
+- Signing a download requires a database-backed ownership decision for the original, derived artifact, or chat attachment. Unknown and unauthorized objects have indistinguishable denial behavior.
+- Existing owned legacy keys remain readable through their database ownership records. Do not rewrite/delete legacy data to fix authorization.
+- Single and batch ingestion validate storage references before creating source items or dispatching tasks; batch errors are reported per item.
+- Storage ownership checks are not completion of Family sharing. Full household grants must later enter the same access policy.
+
+## Selected text capture
+
+- Capture is a bounded memory operation, not a conversation listener, all-chat sync, or a Notion writer.
+- The initial batch is **private-only**. Reject Family visibility until grants are implemented; do not silently downgrade a Family request to private.
+- Root owns the capability settings `text_capture_enabled` (default false) and `text_capture_max_chars` (initial agreed default 20,000), auth integration, route registration, and MCP/web adapters. The domain owner owns the published request/response schema.
+- The core route is `POST /memory/ingest`. Planned first-batch domain routes are `GET /memory/items/{id}`, `POST /memory/items/search`, `GET /memory/changes`, `PATCH /memory/items/{id}`, and `DELETE /memory/items/{id}`. Only claim implemented endpoints after integration.
+- Preserve content form, author role, originating app, optional source references, original event time/uncertainty, server capture time, and derived lineage. Assistant paraphrases are never user quotes; storing a statement is not independent verification of its truth.
+- Event time, when supplied, must be timezone-aware. Unknown time is allowed and must not be silently replaced by capture time as a claimed event fact.
+- No source URL is fetched as a side effect of capture.
+- Enforce user-scoped idempotency transactionally in Postgres. Repeating a key/payload returns the same result; different payload with the same key returns conflict. Cross-user equality is not exposed.
+- A successful durable save has a stable ID/revision and an accurate processing/searchability state. If the first slice searches directly in Postgres, describe that accurately rather than claiming a Qdrant embedding was created.
+- Every lookup, search, change feed, correction, export, and deletion enforces owner visibility.
+- Corrections preserve provenance/revision semantics. Tombstones prevent normal retry/reimport from resurrecting deleted content and do not retain forgotten body text.
+- Dedicated text-domain tables are acceptable for the bounded first slice when they preserve source/assertion semantics and do not create an authoritative contact/journal/chat product. Document integration gaps with media timeline and unified retrieval.
+
+## MCP
+
+- MCP is a thin adapter to authorized domain operations, not a second persistence or permissions layer.
+- Default tools are read-only. P1 text `ingest_memory` is independently enabled and requires write authorization; other MCP writes remain P2.
+- Tool discovery/annotations never replace authorization during execution.
+- Calls contain bounded arguments. No arbitrary SQL, shell, local path, or URL downloader is exposed.
+- Protocol tests and a real local client are distinct from actual ChatGPT/Claude/mobile account support. Record each separately.
+- A private Tailscale phone route does not establish cloud-assistant reachability.
+
+## Home runtime
+
+- `compose.home.yml` is a separate home configuration; preserve the legacy development Compose file while documenting the difference.
+- Serve a production web build and API behind one loopback-bound entry point suitable for Tailscale Serve. Keep databases, Redis, Qdrant, and object-store administration internal.
+- Use relative browser API access through the gateway; explicitly handle object signing/upload/playback origins rather than retaining browser localhost URLs.
+- Migrations, API, worker, and beat have explicit dependency/startup behavior. Persistent Redis AOF helps broker recovery but does not replace the release's remaining database outbox/job work.
+- External media directories must already exist and pass identity/write/capacity checks. Never silently create a missing SSD mount on the internal disk.
+- Secrets have no production fallback values that resemble secure configuration.
+- Container/config/script tests are not actual Mac, SSD-removal, phone-5G, OAuth, Tailscale, or power-failure validation.
+
+## Shared-file and migration agreement
+
+| Shared surface | Owner | Rule |
+|---|---|---|
+| Auth, settings, app/router registration, shared models, CI | Root/coordinator | Workers request changes; no concurrent edits |
+| Migration `014` | Root/coordinator | Identity/security foundation |
+| Migration `015` | Text-capture owner | Selective text memory; coordinate before changing number/schema |
+| Existing dependency locks | Root/coordinator | No independent lockfile regeneration |
+| Release documentation | Documentation owner, then coordinator | Preserve English-first source and update evidence after integration |
+
+Future migrations receive a unique reserved number before parallel edits. Contracts changed during integration include callers, old/new behavior, compatibility, and required validation.
+
+## Validation and reporting
+
+Use synthetic/redacted fixtures and isolated test databases. Never run a migration or cleanup against the household instance during development. Record exact commands and outcomes in [STATUS.md](STATUS.md), separating unit mocks, real Postgres, real services, models, devices, and assistant clients.
+
+External formal text/health credentials do not enter OmniMemory. Journal/profile recipes may use fixtures, but real external writes require an authorized destination and separate outcome reporting.

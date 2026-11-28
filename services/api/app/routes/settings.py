@@ -146,7 +146,7 @@ class ApiKeyCreateRequest(BaseModel):
     """Request to create a new API key."""
 
     name: str
-    scopes: Optional[list[str]] = None  # Default: ["read", "write"]
+    scopes: Optional[list[str]] = None  # Default: read-only
     expires_in_days: Optional[int] = None  # None = never expires
 
 
@@ -207,7 +207,13 @@ async def create_api_key(
         expires_at = datetime.now(timezone.utc) + timedelta(days=payload.expires_in_days)
 
     # Default scopes
-    scopes = payload.scopes or ["read", "write"]
+    scopes = payload.scopes if payload.scopes is not None else ["memory:read"]
+    allowed_scopes = {
+        "read", "write", "memory:read", "memory:write", "memory:correct",
+        "memory:delete", "memory:reprocess", "device:manage",
+    }
+    if not scopes or any(scope not in allowed_scopes for scope in scopes):
+        raise HTTPException(status_code=422, detail="Scopes must be a nonempty list of supported read/write capabilities.")
 
     now = datetime.now(timezone.utc)
     api_key = ApiKey(

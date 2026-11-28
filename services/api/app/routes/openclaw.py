@@ -13,12 +13,18 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from loguru import logger
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from loguru import logger
 
+from ..ai.prompt_manager import get_prompt_manager
+from ..ai.prompt_manifest import (
+    get_api_updatable_prompts,
+    get_prompt_names,
+    get_prompt_spec,
+)
 from ..auth import get_current_user_id
 from ..config import get_settings
 from ..db.models import (
@@ -28,18 +34,23 @@ from ..db.models import (
     UserSettings,
 )
 from ..db.session import get_session
-from ..storage import get_storage_provider
-from ..vectorstore import search_contexts
+from ..db.storage_models import UploadObject
 from ..pipeline.utils import ensure_tz_aware
 from ..rag import retrieve_context_hits
-from ..ai.prompt_manager import get_prompt_manager
-from ..ai.prompt_manifest import get_prompt_names, get_api_updatable_prompts, get_prompt_spec
+from ..storage import get_storage_provider
+from ..storage_access import require_owned_ingest
 from ..user_settings import (
     resolve_user_tz_offset_minutes,
 )
+from ..vectorstore import search_contexts
 
 
-router = APIRouter()
+def _require_openclaw_enabled() -> None:
+    if not get_settings().openclaw_enabled:
+        raise HTTPException(status_code=404, detail="OpenClaw integration is disabled")
+
+
+router = APIRouter(dependencies=[Depends(_require_openclaw_enabled)])
 
 
 _CONTENT_TYPE_OVERRIDES = {
@@ -639,6 +650,8 @@ async def ingest_from_openclaw(
     """
     from ..celery_app import celery_app
 
+    await require_owned_ingest(session, user_id, request.storage_key)
+
     # Validate item type
     if request.item_type not in ("photo", "video", "audio"):
         raise HTTPException(
@@ -674,6 +687,10 @@ async def ingest_from_openclaw(
         updated_at=now,
     )
     session.add(item)
+    await session.execute(delete(UploadObject).where(
+        UploadObject.storage_key == request.storage_key,
+        UploadObject.user_id == user_id,
+    ))
     await session.commit()
     await session.refresh(item)
 

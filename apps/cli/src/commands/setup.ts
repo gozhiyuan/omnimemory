@@ -245,12 +245,13 @@ async function promptEnvValues(existing: EnvConfig): Promise<EnvConfig> {
 
   // Authentication (optional with admin bootstrap)
   const enableAuth = await confirm({
-    message: "Enable authentication (Authentik OIDC)?",
-    default: false,
+    message: "Enable authentication (recommended for home and remote access)?",
+    default: true,
   });
 
   if (enableAuth) {
     values.AUTH_ENABLED = "true";
+    values.ALLOW_INSECURE_DEV_AUTH = "false";
 
     // Generate secret if not set
     if (!values.AUTHENTIK_SECRET_KEY || values.AUTHENTIK_SECRET_KEY === "replace-with-32+char-random-string") {
@@ -299,6 +300,8 @@ async function promptEnvValues(existing: EnvConfig): Promise<EnvConfig> {
     );
   } else {
     values.AUTH_ENABLED = "false";
+    values.ALLOW_INSECURE_DEV_AUTH = "true";
+    console.log(chalk.yellow("  Development only: all requests use one shared test identity. Keep this instance local."));
   }
 
   console.log();

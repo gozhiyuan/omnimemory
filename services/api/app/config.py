@@ -74,7 +74,8 @@ class Settings(BaseSettings):
     web_app_url: str = "http://localhost:3000"
 
     # Auth (OIDC)
-    auth_enabled: bool = False
+    auth_enabled: bool = True
+    allow_insecure_dev_auth: bool = False
     oidc_issuer_url: Optional[AnyUrl] = None
     oidc_audience: Optional[str] = None
     oidc_jwks_url: Optional[AnyUrl] = None
@@ -83,6 +84,12 @@ class Settings(BaseSettings):
     oidc_name_claim: str = "name"
     oidc_algorithms: list[str] = Field(default_factory=lambda: ["RS256"])
     oidc_leeway_seconds: int = 60
+
+    # Optional, separately authorized text capture. No third-party note credentials.
+    text_capture_enabled: bool = False
+    text_capture_max_chars: int = Field(default=20_000, ge=1, le=100_000)
+    mcp_enabled: bool = False
+    mcp_text_capture_enabled: bool = False
 
     # Device auth (ESP32)
     device_token_secret: str = Field(default="dev-device-token-secret")
@@ -256,6 +263,9 @@ class Settings(BaseSettings):
             "gemini_api_key",
             "ocr_language_hints_raw",
             "maps_google_api_key",
+            "oidc_issuer_url",
+            "oidc_jwks_url",
+            "oidc_audience",
         ):
             if values.get(key) == "":
                 values[key] = None

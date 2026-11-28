@@ -7,6 +7,12 @@ from uuid import UUID, uuid4
 
 import pytest
 
+# Establish explicit isolated development settings before importing the app.
+os.environ.setdefault("AUTH_ENABLED", "false")
+os.environ.setdefault("ALLOW_INSECURE_DEV_AUTH", "true")
+os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
+os.environ.setdefault("QDRANT_URL", "http://localhost:6333")
+
 from app.main import app
 
 # Re-export helpers for use in tests

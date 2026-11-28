@@ -8,18 +8,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Optional
-from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
+from uuid import UUID, uuid5, NAMESPACE_URL
 
 import jwt
-from jwt import InvalidTokenError, PyJWKClient
-from fastapi import Depends, HTTPException
+from jwt import InvalidTokenError, PyJWKClient, PyJWKClientError
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from .config import get_settings
-from .db.models import ApiKey, DEFAULT_TEST_USER_ID, User
+from .db.models import ApiKey, DEFAULT_TEST_USER_ID, User, UserIdentity
 from .db.session import get_session
 
 
@@ -37,6 +37,62 @@ class AuthUser:
     email: Optional[str] = None
     display_name: Optional[str] = None
     claims: Optional[dict[str, Any]] = None
+    credential_type: str = "oidc"
+
+
+def require_scope(user: AuthUser, required_scope: str) -> None:
+    """Enforce API-key capabilities without treating model input as identity."""
+    if user.credential_type != "api_key" and not (user.claims or {}).get("api_key_id"):
+        return
+    scopes = set((user.claims or {}).get("scopes") or [])
+    aliases = {
+        "memory:read": "read", "memory:write": "write",
+        "memory:correct": "write", "memory:delete": "write",
+        "memory:reprocess": "write", "device:manage": "write",
+        "legacy:write": "write",
+    }
+    if required_scope not in scopes and aliases.get(required_scope) not in scopes:
+        raise HTTPException(status_code=403, detail=f"Missing required scope: {required_scope}")
+
+
+def require_session_user(user: AuthUser) -> None:
+    """Delegated API keys cannot mint or manage credentials."""
+    if user.credential_type == "api_key" or (user.claims or {}).get("api_key_id"):
+        raise HTTPException(status_code=403, detail="API-key management requires an interactive session.")
+
+
+READ_ONLY_POST_PATHS = frozenset({
+    "/memory/search", "/memory/items/search", "/storage/download-url", "/search",
+})
+
+
+def enforce_request_scope(request: Request, user: AuthUser) -> None:
+    path = request.url.path.rstrip("/")
+    if path.startswith("/settings/api-keys") or (
+        (path == "/settings" and request.method not in {"GET", "HEAD", "OPTIONS"})
+        or path.startswith("/integrations/") and not path.endswith("/status")
+    ):
+        require_session_user(user)
+    is_read = request.method in {"GET", "HEAD", "OPTIONS"} or (
+        request.method == "POST" and path in READ_ONLY_POST_PATHS
+    )
+    if is_read:
+        capability = "memory:read"
+    elif request.method == "POST" and path in {
+        "/memory/ingest", "/upload/ingest", "/upload/ingest/batch", "/storage/upload-url",
+    }:
+        capability = "memory:write"
+    elif path.startswith("/devices/"):
+        capability = "device:manage"
+    elif request.method == "DELETE":
+        capability = "memory:delete"
+    elif "reprocess" in path or "regenerate" in path:
+        capability = "memory:reprocess"
+    elif request.method in {"PATCH", "PUT"} and path.startswith(("/memory/", "/timeline/")):
+        capability = "memory:correct"
+    else:
+        capability = "legacy:write"
+    require_scope(user, capability)
 
 
 class OIDCVerifier:
@@ -59,6 +115,7 @@ class OIDCVerifier:
         options = {
             "verify_aud": bool(self._audience),
             "verify_iss": bool(self._issuer),
+            "require": ["exp", "iss", "sub"],
         }
         return jwt.decode(
             token,
@@ -76,8 +133,10 @@ def get_oidc_verifier() -> OIDCVerifier:
     settings = get_settings()
     jwks_url = settings.oidc_jwks_url
     if not jwks_url:
-        raise RuntimeError("OIDC_JWKS_URL must be configured when auth is enabled.")
+        raise HTTPException(status_code=503, detail="OIDC JWKS endpoint must be configured.")
     issuer = str(settings.oidc_issuer_url) if settings.oidc_issuer_url else None
+    if not issuer or not settings.oidc_audience:
+        raise HTTPException(status_code=503, detail="OIDC issuer and audience must be configured.")
     return OIDCVerifier(
         jwks_url=str(jwks_url),
         issuer=issuer,
@@ -87,74 +146,60 @@ def get_oidc_verifier() -> OIDCVerifier:
     )
 
 
-def _parse_uuid(value: Optional[str]) -> Optional[UUID]:
-  if not value:
-    return None
-  try:
-    return UUID(value)
-  except (TypeError, ValueError):
-    return None
-
-
 def _subject_to_uuid(subject: str, issuer: Optional[str]) -> UUID:
-    namespace = f"{issuer or ''}:{subject}"
+    namespace = f"omnimemory:oidc:v2:{issuer or ''}\x00{subject}"
     return uuid5(NAMESPACE_URL, namespace)
 
 
-async def _ensure_user_by_id(
-    session: AsyncSession,
-    user_id: UUID,
-    email: Optional[str],
-    display_name: Optional[str],
-) -> User:
-    user = await session.get(User, user_id)
-    created = False
-    if user is None:
-        user = User(id=user_id, email=email, display_name=display_name)
-        session.add(user)
-        created = True
-    else:
-        if email and user.email != email:
-            user.email = email
-        if display_name and user.display_name != display_name:
-            user.display_name = display_name
-    if created or session.is_modified(user):
-        try:
-            await session.commit()
-        except IntegrityError:
-            # Another request likely created the same user concurrently.
-            await session.rollback()
-            existing = await session.get(User, user_id)
-            if existing is not None:
-                return existing
-            raise
-    return user
-
-
-async def _ensure_user_by_email(
-    session: AsyncSession,
-    email: str,
-    display_name: Optional[str],
-) -> User:
-    result = await session.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
-    if user is None:
-        user = User(id=uuid4(), email=email, display_name=display_name)
-        session.add(user)
-        try:
-            await session.commit()
-        except IntegrityError:
-            # Handle concurrent logins creating the same email.
-            await session.rollback()
-            result = await session.execute(select(User).where(User.email == email))
-            existing = result.scalar_one_or_none()
-            if existing is not None:
-                return existing
-            raise
+async def _ensure_oidc_user(session: AsyncSession, payload: dict[str, Any]) -> User:
+    """Bind a validated issuer/subject pair; never join accounts by email or UUID sub."""
+    issuer, subject = payload.get("iss"), payload.get("sub")
+    if not isinstance(issuer, str) or not issuer or not isinstance(subject, str) or not subject:
+        raise HTTPException(status_code=401, detail="Token is missing issuer or subject.")
+    query = select(UserIdentity).where(UserIdentity.issuer == issuer, UserIdentity.subject == subject)
+    identity = (await session.execute(query)).scalar_one_or_none()
+    if identity is not None:
+        user = await session.get(User, identity.user_id)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Identity user not found.")
         return user
-    if display_name and user.display_name != display_name:
-        user.display_name = display_name
+
+    settings = get_settings()
+    email = payload.get(settings.oidc_email_claim) if settings.oidc_email_claim else None
+    # A profile email is display data, never evidence of account ownership.
+    email = email if isinstance(email, str) and payload.get("email_verified") is True else None
+    if email:
+        existing = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+        if existing is not None:
+            concurrent = (await session.execute(query)).scalar_one_or_none()
+            if concurrent is not None:
+                bound = await session.get(User, concurrent.user_id)
+                if bound is not None:
+                    return bound
+            raise HTTPException(status_code=409, detail="Existing account requires an administrator-reviewed identity binding.")
+    user_id = _subject_to_uuid(subject, issuer)
+    if await session.get(User, user_id) is not None:
+        concurrent = (await session.execute(query)).scalar_one_or_none()
+        if concurrent is not None:
+            bound = await session.get(User, concurrent.user_id)
+            if bound is not None:
+                return bound
+        raise HTTPException(status_code=409, detail="Existing account requires an administrator-reviewed identity binding.")
+    name = payload.get(settings.oidc_name_claim) or payload.get("preferred_username")
+    user = User(id=user_id, email=email, display_name=name if isinstance(name, str) else None)
+    session.add(user)
+    try:
+        await session.flush()
+        session.add(UserIdentity(user_id=user_id, issuer=issuer, subject=subject))
         await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        identity = (await session.execute(query)).scalar_one_or_none()
+        if identity is not None:
+            existing = await session.get(User, identity.user_id)
+            if existing is not None:
+                return existing
+        raise HTTPException(status_code=409, detail="Identity registration conflict; administrator review is required.")
     return user
 
 
@@ -164,7 +209,6 @@ def generate_api_key() -> tuple[str, str]:
     Returns:
         tuple: (full_key, key_hash) where full_key is shown to user once
     """
-    random_bytes = secrets.token_bytes(32)
     key_suffix = secrets.token_urlsafe(32)
     full_key = f"{API_KEY_PREFIX}{key_suffix}"
     key_hash = hashlib.sha256(full_key.encode()).hexdigest()
@@ -237,6 +281,7 @@ async def _validate_api_key(
         email=user.email,
         display_name=user.display_name,
         claims={"api_key_id": str(api_key.id), "scopes": api_key.scopes},
+        credential_type="api_key",
     )
 
 
@@ -246,7 +291,9 @@ async def get_current_user(
 ) -> AuthUser:
     settings = get_settings()
     if not settings.auth_enabled:
-        return AuthUser(id=DEFAULT_TEST_USER_ID, subject="local")
+        if not settings.allow_insecure_dev_auth:
+            raise HTTPException(status_code=503, detail="Authentication is disabled without explicit development opt-in.")
+        return AuthUser(id=DEFAULT_TEST_USER_ID, subject="local", credential_type="local")
 
     if credentials is None or not credentials.credentials:
         raise HTTPException(
@@ -264,62 +311,20 @@ async def get_current_user(
     # Otherwise, validate as OIDC JWT token
     try:
         payload = get_oidc_verifier().decode(token)
-    except InvalidTokenError as exc:
+    except (InvalidTokenError, PyJWKClientError) as exc:
         raise HTTPException(
             status_code=401,
             detail="Invalid authentication token.",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    subject_claim = settings.oidc_user_id_claim or "sub"
-    subject_value = payload.get(subject_claim) or payload.get("sub")
-    subject = str(subject_value) if subject_value is not None else ""
-
-    email = payload.get(settings.oidc_email_claim) if settings.oidc_email_claim else None
-    display_name = payload.get(settings.oidc_name_claim) if settings.oidc_name_claim else None
-    if not display_name:
-        display_name = payload.get("preferred_username") or email
-
-    user_id = _parse_uuid(subject)
-    if user_id:
-        user = await _ensure_user_by_id(session, user_id, email, display_name)
-        return AuthUser(
-            id=user.id,
-            subject=subject,
-            email=user.email,
-            display_name=user.display_name,
-            claims=payload,
-        )
-
-    if email:
-        user = await _ensure_user_by_email(session, email, display_name)
-        return AuthUser(
-            id=user.id,
-            subject=subject or email,
-            email=user.email,
-            display_name=user.display_name,
-            claims=payload,
-        )
-
-    if subject:
-        issuer = payload.get("iss")
-        stable_id = _subject_to_uuid(subject, issuer)
-        display = display_name or subject
-        user = await _ensure_user_by_id(session, stable_id, email, display)
-        return AuthUser(
-            id=user.id,
-            subject=subject,
-            email=user.email,
-            display_name=user.display_name,
-            claims=payload,
-        )
-
-    raise HTTPException(
-        status_code=401,
-        detail="Token is missing subject or email claim.",
-        headers={"WWW-Authenticate": "Bearer"},
+    user = await _ensure_oidc_user(session, payload)
+    return AuthUser(
+        id=user.id, subject=payload["sub"], email=user.email,
+        display_name=user.display_name, claims=payload,
     )
 
 
-async def get_current_user_id(user: AuthUser = Depends(get_current_user)) -> UUID:
+async def get_current_user_id(request: Request, user: AuthUser = Depends(get_current_user)) -> UUID:
+    enforce_request_scope(request, user)
     return user.id

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,10 @@ spec.loader.exec_module(module)
 
 class PreflightTests(unittest.TestCase):
     def setUp(self):
+        # API test fixtures also set database variables; keep host tests independent.
+        environment = patch.dict(os.environ, {}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)

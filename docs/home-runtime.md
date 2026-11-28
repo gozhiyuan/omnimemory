@@ -100,3 +100,16 @@ Tests cover missing paths, explicit marker initialization, wrong identity, unmou
 Before home beta/RC, record actual container builds, ARM64/AMD64 image support, OIDC login for both users, SSD disconnect/full behavior, one real media upload-to-search path, phone cellular access, signed media and Range playback, worker/broker restarts, upgrades and verified backup restoration. Image-family tags in the template and the inherited API Dockerfile are not audited release digest locks; resolve and record tested images and dependency locks before an RC deployment. No real Mac, account, tunnel or private dataset is modified by these configuration files.
 
 References: [Docker Compose service configuration](https://docs.docker.com/reference/compose-file/services/) and [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve).
+
+## Optional text and MCP capabilities
+
+After the text-memory PR is integrated, set `TEXT_CAPTURE_ENABLED=true` to enable
+private text saves. `MCP_ENABLED=true` additionally exposes the authenticated
+endpoint at `<OMNI_PUBLIC_BASE_URL>/api/mcp/`. To permit selected text capture
+through MCP, also set `MCP_TEXT_CAPTURE_ENABLED=true` and grant the connecting
+credential `memory:write`. Read access separately requires `memory:read`. All
+three features default to disabled; enabling a tool does not change scopes.
+
+These settings do not establish cloud-assistant reachability or client OAuth
+support. A phone's private Tailscale route alone is insufficient. The text-memory
+PR documents actual protocol coverage and the remaining account/client limits.

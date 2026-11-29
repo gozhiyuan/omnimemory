@@ -22,7 +22,8 @@ def upload_identity():
 
 
 def test_batch_ingest_queues_items(monkeypatch):
-    fake_session = FakeSession(results=[FakeResult(scalar=True), FakeResult(scalar=True)])
+    # Per item: ownership check passes, then no earlier ingest of that object.
+    fake_session = FakeSession(results=[FakeResult(scalar=True), FakeResult(), FakeResult(scalar=True), FakeResult()])
     tasks = install_fake_jobs(monkeypatch, upload_module).payloads
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)

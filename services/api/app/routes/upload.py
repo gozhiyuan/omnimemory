@@ -9,14 +9,16 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import writable
 from ..auth import AuthUser, get_current_user, require_scope
 from ..changes import record_change
 from ..config import get_settings
 from ..db.models import SourceItem, User
 from ..db.session import get_session
+from ..db.job_models import ProcessingJob
 from ..db.storage_models import UploadObject
 from ..storage_access import require_owned_ingest
 from ..jobs import dispatch_jobs, enqueue_item_job
@@ -136,6 +138,20 @@ def _build_payload(request: IngestRequest, item_id: UUID, user_id: UUID) -> dict
     return payload
 
 
+async def _already_ingested(session: AsyncSession, user_id: UUID, storage_key: str) -> tuple[str, str] | None:
+    """A retried ingest of the same object returns the original item, not a copy."""
+    existing = (await session.execute(
+        select(SourceItem.id).where(writable(SourceItem, user_id), SourceItem.storage_key == storage_key).limit(1)
+    )).scalar_one_or_none()
+    if not isinstance(existing, UUID):
+        return None
+    job_id = (await session.execute(
+        select(ProcessingJob.id).where(ProcessingJob.source_item_id == existing)
+        .order_by(ProcessingJob.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    return str(existing), str(job_id) if job_id else ""
+
+
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest_item(
     request: IngestRequest,
@@ -152,6 +168,9 @@ async def ingest_item(
         status_code, detail = validation_error
         raise HTTPException(status_code=status_code, detail=detail)
     await require_owned_ingest(session, user_id, request.storage_key, request.user_id)
+    duplicate = await _already_ingested(session, user_id, request.storage_key)
+    if duplicate is not None:
+        return IngestResponse(item_id=duplicate[0], task_id=duplicate[1], status="duplicate")
 
     user = await session.get(User, user_id)
     if user is None:
@@ -226,6 +245,12 @@ async def ingest_batch(
         except HTTPException as exc:
             results[index] = BatchIngestItemResponse(index=index, status="rejected", error=exc.detail)
             continue
+        duplicate = await _already_ingested(session, user_id, item.storage_key)
+        if duplicate is not None:
+            results[index] = BatchIngestItemResponse(
+                index=index, status="duplicate", item_id=duplicate[0], task_id=duplicate[1] or None,
+            )
+            continue
         valid_entries.append((index, item))
 
     source_items: list[SourceItem] = []
@@ -277,7 +302,7 @@ async def ingest_batch(
             )
 
     finalized = [entry for entry in results if entry is not None]
-    accepted = sum(1 for entry in finalized if entry.status == "queued")
+    accepted = sum(1 for entry in finalized if entry.status in {"queued", "duplicate"})
     failed = len(finalized) - accepted
 
     return BatchIngestResponse(

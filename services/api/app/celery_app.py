@@ -29,6 +29,10 @@ def configure_celery() -> None:
                 "task": "jobs.dispatch",
                 "schedule": 30.0,
             },
+            "uploads-cleanup": {
+                "task": "uploads.cleanup_sessions",
+                "schedule": 3600.0,
+            },
             "health-ping": {
                 "task": "health.ping",
                 "schedule": 60.0,

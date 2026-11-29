@@ -122,7 +122,8 @@ class Project:
                 return self.api("GET", "/health/db") == {"status": "ok"} and (
                     self.api("GET", "/health/celery") == {"status": "pong"}
                 )
-            except (AssertionError, URLError):
+            # OSError covers URLError and connections a restarting gateway drops.
+            except (AssertionError, OSError):
                 return False
 
         wait_until(healthy, "database and worker behind the production gateway")
@@ -328,7 +329,8 @@ def exercise(source: Project, target: Project, owner: str, member: str) -> None:
 def _gateway_responds(project: Project, owner: str) -> bool:
     try:
         project.api("GET", "/households/me", owner)
-    except (AssertionError, URLError):
+    # OSError covers URLError and connections a restarting gateway drops.
+    except (AssertionError, OSError):
         return False
     return True
 

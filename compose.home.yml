@@ -53,10 +53,11 @@ x-config-volume: &config-volume
   bind:
     create_host_path: false
 
+# One image for migrate, api, worker, beat and backup. Only migrate builds it:
+# five parallel builds of the same tag collide ("image already exists").
 x-api-service: &api-service
   image: omnimemory-home-api:local
-  build:
-    context: ./services/api
+  pull_policy: never
   environment: *api-environment
   volumes:
     - *config-volume
@@ -132,6 +133,8 @@ services:
 
   migrate:
     <<: *api-service
+    build:
+      context: ./services/api
     command: [uv, run, python, -m, app.db.migrator]
     depends_on:
       postgres:

@@ -47,5 +47,14 @@ export const translate = (language: Language, message: string, values?: Translat
 export const createTranslator = (language: Language) =>
   (message: string, values?: TranslationValues) => translate(language, message, values);
 
+/**
+ * Count-aware translation: `one` when count is 1, otherwise `other`. Both are
+ * translation keys and receive {count}; languages without plural forms map
+ * both keys to the same text.
+ */
+export const createPluralTranslator = (language: Language) =>
+  (one: string, other: string, count: number, values?: TranslationValues) =>
+    translate(language, count === 1 ? one : other, { ...values, count });
+
 export const translateFromStorage = (message: string, values?: TranslationValues) =>
   translate(getStoredLanguage(), message, values);

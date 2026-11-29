@@ -154,6 +154,7 @@ export interface TimelineHighlight {
 }
 
 export interface TimelineContext {
+  id?: string | null;
   context_type: string;
   title: string;
   summary: string;
@@ -161,6 +162,10 @@ export interface TimelineContext {
   entities: Array<Record<string, unknown>>;
   location: Record<string, unknown>;
   processor_versions: Record<string, unknown>;
+  /** The owner corrected this description. */
+  edited?: boolean;
+  /** The viewer may correct it (owners only). */
+  editable?: boolean;
 }
 
 export interface TranscriptSegment {
@@ -175,6 +180,10 @@ export interface TimelineItemDetail extends TimelineItem {
   contexts: TimelineContext[];
   transcript_text?: string | null;
   transcript_segments?: TranscriptSegment[];
+  /** The viewer owns the item; shared items are read-only. */
+  can_edit?: boolean;
+  /** "manual" once the owner corrected the time. */
+  event_time_source?: string | null;
 }
 
 export type TimelineViewMode = 'day' | 'week' | 'month' | 'year' | 'all';

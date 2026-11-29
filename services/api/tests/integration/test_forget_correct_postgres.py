@@ -10,6 +10,7 @@ import pytest
 from app import forgetting
 from app.auth import AuthUser, get_current_user
 from app.db.change_models import MemoryChange
+from app.db.household_models import Household, HouseholdMember, ResourceGrant
 from app.db.models import Base, ProcessedContext, SourceItem, User
 from app.db.session import get_session
 from app.main import app
@@ -148,6 +149,38 @@ async def test_only_owners_correct(api, database, side_effects):
     assert (await api(stranger).patch(f"/timeline/contexts/{context_id}", json={"title": "x"})).status_code == 404
     naive = await api(owner).patch(f"/timeline/items/{item_id}", json={"event_time": "2026-11-01T10:00:00"})
     assert naive.status_code == 422
+
+
+async def test_item_detail_tells_the_owner_what_they_can_correct(api, database, side_effects):
+    owner, item_id, context_id = await _photo(database)
+    detail = (await api(owner).get(f"/timeline/items/{item_id}")).json()
+    assert detail["can_edit"] is True and detail["event_time_source"] == "exif"
+    assert [(c["id"], c["edited"], c["editable"]) for c in detail["contexts"]] == [(str(context_id), False, True)]
+
+    await api(owner).patch(f"/timeline/contexts/{context_id}", json={"title": "Ocean Beach"})
+    await api(owner).patch(f"/timeline/items/{item_id}", json={"event_time": "2026-11-01T18:30:00-08:00"})
+    detail = (await api(owner).get(f"/timeline/items/{item_id}")).json()
+    assert detail["event_time_source"] == "manual"
+    assert detail["captured_at"].startswith("2026-11-02T02:30:00")
+    assert [(c["title"], c["edited"]) for c in detail["contexts"]] == [("Ocean Beach", True)]
+
+
+async def test_a_household_member_sees_a_shared_item_as_read_only(api, database, side_effects):
+    owner, item_id, _ = await _photo(database)
+    member = uuid4()
+    async with database() as session:
+        session.add(User(id=member))
+        house = Household(name="Home")
+        session.add(house)
+        await session.flush()
+        session.add_all([HouseholdMember(household_id=house.id, user_id=owner, role="admin"),
+                         HouseholdMember(household_id=house.id, user_id=member, role="member")])
+        await session.flush()
+        session.add(ResourceGrant(owner_id=owner, household_id=house.id, resource_type="source_item", resource_id=item_id))
+        await session.commit()
+    detail = (await api(member).get(f"/timeline/items/{item_id}")).json()
+    assert detail["can_edit"] is False
+    assert detail["contexts"] and all(c["editable"] is False for c in detail["contexts"])
 
 
 async def test_google_photos_picker_skips_forgotten_media_without_downloading(database, monkeypatch):

@@ -11,7 +11,7 @@ from app.main import app
 from app.routes import upload as upload_module
 from fastapi.testclient import TestClient
 
-from tests.helpers import FakeResult, FakeSession, override_get_session
+from tests.helpers import FakeResult, FakeSession, override_get_session, install_fake_jobs
 
 USER_ID = UUID("12345678-1234-5678-1234-567812345678")
 
@@ -23,14 +23,9 @@ def upload_identity():
 
 def test_batch_ingest_queues_items(monkeypatch):
     fake_session = FakeSession(results=[FakeResult(scalar=True), FakeResult(scalar=True)])
-    tasks = []
-
-    def fake_delay(payload):
-        tasks.append(payload)
-        return SimpleNamespace(id=f"task-{payload['item_id']}")
+    tasks = install_fake_jobs(monkeypatch, upload_module).payloads
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
-    monkeypatch.setattr(upload_module.process_item, "delay", fake_delay)
 
     client = TestClient(app)
     response = client.post(
@@ -65,16 +60,11 @@ def test_batch_ingest_queues_items(monkeypatch):
 
 def test_batch_ingest_rejects_invalid_items(monkeypatch):
     fake_session = FakeSession()
-    tasks = []
-
-    def fake_delay(payload):
-        tasks.append(payload)
-        return SimpleNamespace(id=f"task-{payload['item_id']}")
+    tasks = install_fake_jobs(monkeypatch, upload_module).payloads
 
     settings = get_settings()
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
-    monkeypatch.setattr(upload_module.process_item, "delay", fake_delay)
 
     client = TestClient(app)
     response = client.post(
@@ -102,10 +92,7 @@ def test_batch_ingest_rejects_invalid_items(monkeypatch):
 
 def test_batch_ingest_rejects_foreign_references_without_queueing_them(monkeypatch):
     session = FakeSession(results=[FakeResult(scalar=True), FakeResult(scalar=None)])
-    tasks = []
-    monkeypatch.setattr(upload_module.process_item, "delay", lambda payload: (
-        tasks.append(payload) or SimpleNamespace(id=f"task-{payload['item_id']}")
-    ))
+    tasks = install_fake_jobs(monkeypatch, upload_module).payloads
     app.dependency_overrides[get_session] = override_get_session(session)
     response = TestClient(app).post("/upload/ingest/batch", json={"items": [
         {"storage_key": f"users/{USER_ID}/uploads/owned.jpg", "item_type": "photo"},

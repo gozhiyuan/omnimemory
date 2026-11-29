@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from app.auth import AuthUser, get_current_user
+from app import jobs as jobs_module
 from app.changes import lock_owner, record_change
 from app.db.change_models import MemoryChange
 from app.db.models import Base, SourceItem, User
@@ -75,7 +76,7 @@ async def client(database, monkeypatch):
     monkeypatch.setattr(text_routes, "get_settings", lambda: SimpleNamespace(
         text_capture_enabled=True, text_capture_max_chars=20_000,
     ))
-    monkeypatch.setattr(upload_module.process_item, "delay", lambda _: SimpleNamespace(id="task"))
+    monkeypatch.setattr(jobs_module.celery_app, "send_task", lambda *a, **k: SimpleNamespace(id="task"))
     monkeypatch.setattr(timeline_module.celery_app, "send_task", lambda *a, **k: SimpleNamespace(id="task"))
     monkeypatch.setattr(timeline_module, "get_storage_provider", lambda: SimpleNamespace(delete=lambda *a, **k: None))
     monkeypatch.setattr(timeline_module, "delete_context_embeddings", lambda *a, **k: None)

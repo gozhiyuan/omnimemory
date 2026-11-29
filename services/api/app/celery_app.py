@@ -25,6 +25,10 @@ def configure_celery() -> None:
         timezone="UTC",
         beat_scheduler="celery.beat:PersistentScheduler",
         beat_schedule={
+            "jobs-dispatch": {
+                "task": "jobs.dispatch",
+                "schedule": 30.0,
+            },
             "health-ping": {
                 "task": "health.ping",
                 "schedule": 60.0,
@@ -50,6 +54,11 @@ def configure_celery() -> None:
             Queue("default", Exchange("default"), routing_key="default"),
         ),
         task_default_queue="default",
+        # Acknowledge after the task runs so a worker crash redelivers it; the
+        # processing_jobs row turns a redelivered finished job into a no-op.
+        task_acks_late=True,
+        task_reject_on_worker_lost=True,
+        worker_prefetch_multiplier=1,
         task_default_exchange="default",
         task_default_routing_key="default",
     )

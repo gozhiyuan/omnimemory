@@ -19,7 +19,7 @@ from ..db.models import SourceItem, User
 from ..db.session import get_session
 from ..db.storage_models import UploadObject
 from ..storage_access import require_owned_ingest
-from ..tasks.process_item import process_item
+from ..jobs import dispatch_jobs, enqueue_item_job
 
 router = APIRouter()
 
@@ -183,14 +183,15 @@ async def ingest_item(
         UploadObject.storage_key == request.storage_key,
         UploadObject.user_id == user_id,
     ))
+    payload = _build_payload(request, item_id, user_id)
+    # The job commits with the item, so processing cannot be lost if the
+    # broker is down; the dispatcher sends it later.
+    job = await enqueue_item_job(session, user_id, item_id, payload)
     await record_change(session, user_id, "source_item", item_id, "created")
     await session.commit()
+    await dispatch_jobs(session, [job.id])
 
-    payload = _build_payload(request, item_id, user_id)
-
-    task = process_item.delay(payload)
-
-    return IngestResponse(item_id=str(item_id), task_id=task.id)
+    return IngestResponse(item_id=str(item_id), task_id=str(job.id))
 
 
 @router.post("/ingest/batch", response_model=BatchIngestResponse)
@@ -259,18 +260,20 @@ async def ingest_batch(
             UploadObject.storage_key.in_([item.storage_key for _, item in valid_entries]),
             UploadObject.user_id == user_id,
         ))
-        for source_item in source_items:
-            await record_change(session, user_id, "source_item", source_item.id, "created")
-        await session.commit()
-
+        queued_jobs = []
         for (index, item), source_item in zip(valid_entries, source_items):
             payload = _build_payload(item, source_item.id, user_id)
-            task = process_item.delay(payload)
+            queued_jobs.append((index, source_item, await enqueue_item_job(session, user_id, source_item.id, payload)))
+            await record_change(session, user_id, "source_item", source_item.id, "created")
+        await session.commit()
+        await dispatch_jobs(session, [job.id for _, _, job in queued_jobs])
+
+        for index, source_item, job in queued_jobs:
             results[index] = BatchIngestItemResponse(
                 index=index,
                 status="queued",
                 item_id=str(source_item.id),
-                task_id=task.id,
+                task_id=str(job.id),
             )
 
     finalized = [entry for entry in results if entry is not None]

@@ -27,7 +27,7 @@ from ..db.storage_models import UploadObject
 from ..routes.storage import sanitize_filename
 from ..storage import get_storage_provider
 from ..storage_access import validate_object_key
-from ..tasks.process_item import process_item
+from ..jobs import dispatch_jobs, enqueue_item_job
 
 router = APIRouter()
 
@@ -378,9 +378,6 @@ async def ingest_device_item(
         UploadObject.user_id == device.user_id,
         UploadObject.device_id == device.id,
     ))
-    await record_change(session, device.user_id, "source_item", item_id, "created")
-    await session.commit()
-
     payload = {
         "item_id": str(item_id),
         "storage_key": request.object_key,
@@ -390,9 +387,11 @@ async def ingest_device_item(
         "content_type": content_type,
         "original_filename": original_filename,
     }
-
-    task = process_item.delay(payload)
-    return DeviceIngestResponse(status="queued", item_id=str(item_id), task_id=task.id)
+    job = await enqueue_item_job(session, device.user_id, item_id, payload)
+    await record_change(session, device.user_id, "source_item", item_id, "created")
+    await session.commit()
+    await dispatch_jobs(session, [job.id])
+    return DeviceIngestResponse(status="queued", item_id=str(item_id), task_id=str(job.id))
 
 
 @router.post("/telemetry", response_model=TelemetryResponse)

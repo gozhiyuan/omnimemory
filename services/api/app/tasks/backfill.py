@@ -14,7 +14,7 @@ from ..celery_app import celery_app
 from ..db.models import DEFAULT_TEST_USER_ID, DerivedArtifact, SourceItem
 from ..db.session import isolated_session
 from ..pipeline.utils import parse_iso_datetime
-from .process_item import process_item
+from .. import jobs
 
 
 def _apply_missing_artifact_filter(stmt, artifact_type: str):
@@ -58,19 +58,20 @@ async def _enqueue_backfill(
         items = list(result.scalars().all())
 
     enqueued = 0
-    for item in items:
-        payload = {
-            "item_id": str(item.id),
-            "storage_key": item.storage_key,
-            "item_type": item.item_type,
-            "user_id": str(item.user_id),
-            "captured_at": item.captured_at.isoformat() if item.captured_at else None,
-            "content_type": item.content_type,
-            "original_filename": item.original_filename,
-            "reprocess_duplicates": reprocess_duplicates,
-        }
-        process_item.delay(payload)
-        enqueued += 1
+    async with isolated_session() as job_session:
+        for item in items:
+            payload = {
+                "item_id": str(item.id),
+                "storage_key": item.storage_key,
+                "item_type": item.item_type,
+                "user_id": str(item.user_id),
+                "captured_at": item.captured_at.isoformat() if item.captured_at else None,
+                "content_type": item.content_type,
+                "original_filename": item.original_filename,
+                "reprocess_duplicates": reprocess_duplicates,
+            }
+            await jobs.enqueue_and_dispatch(job_session, item.user_id, item.id, payload)
+            enqueued += 1
 
     logger.info(
         "Backfill enqueued user={} count={} limit={} offset={}",

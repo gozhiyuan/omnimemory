@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..celery_app import celery_app
 from ..db.models import ProcessedContext, SourceItem
+from .. import jobs
 from ..changes import record_change
 from ..db.session import isolated_session
 from ..integrations.openclaw_sync import get_openclaw_sync
@@ -60,13 +61,21 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         item_id = UUID(str(payload["item_id"]))
     except (KeyError, ValueError) as exc:  # pragma: no cover - validation guard
         raise ValueError("process_item payload missing valid item_id") from exc
+    job_id = UUID(str(payload["job_id"])) if payload.get("job_id") else None
 
-    logger.info("Processing item {}", item_id)
+    logger.info("Processing item {} job {}", item_id, job_id)
 
     # Use an isolated engine per task to avoid asyncpg cross-loop/concurrency issues.
     async with isolated_session() as session:
+        if job_id is not None and await jobs.start_job(session, job_id) is None:
+            # Already finished or claimed by another worker: a duplicate delivery.
+            return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
+
         item = await session.get(SourceItem, item_id)
         if item is None:
+            if job_id is not None:
+                await jobs.finish_job(session, job_id, error="source item no longer exists")
+                return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
             raise ValueError(f"source item {item_id} not found")
 
         if payload.get("content_type") and not item.content_type:
@@ -82,8 +91,12 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         item.processing_error = None
         await session.flush()
 
+        async def on_step_done(step_name: str) -> None:
+            if job_id is not None:
+                await jobs.checkpoint(session, job_id, step_name)
+
         try:
-            await run_pipeline(session, item, payload)
+            await run_pipeline(session, item, payload, on_step_done=on_step_done)
             await _sync_openclaw_contexts_for_item(session, item)
             item.processing_status = "completed"
             item.processed_at = datetime.utcnow()
@@ -96,7 +109,13 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             session.add(item)
             await session.commit()
             logger.exception("Processing failed for item {}", item_id)
-            raise
+            if job_id is None:
+                raise
+            # The job row schedules the retry; do not also ask Celery to retry.
+            await jobs.finish_job(session, job_id, error=str(exc) or exc.__class__.__name__)
+            return {"status": "failed", "item_id": str(item_id), "job_id": str(job_id)}
+        if job_id is not None:
+            await jobs.finish_job(session, job_id)
 
     return {
         "status": "completed",

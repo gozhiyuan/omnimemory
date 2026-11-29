@@ -35,7 +35,7 @@ Only the coordinator controls real model-call budgets, remote PR submission, and
 |---|---|---|
 | [#15](https://github.com/gozhiyuan/omnimemory/pull/15) | English release plan/handoff | Independent documentation PR; coordinator updates final evidence |
 | [#16](https://github.com/gozhiyuan/omnimemory/pull/16) | Identity/scopes/object authorization/security foundation | Foundation to merge before dependent runtime/capture PRs; CI green at the recorded head |
-| [#17](https://github.com/gozhiyuan/omnimemory/pull/17) | Home runtime | Based on #16; gateway/container CI still pending at this checkpoint |
-| Capture PR | Text memory/MCP/web | Submission pending at this checkpoint; based on #16 |
+| [#17](https://github.com/gozhiyuan/omnimemory/pull/17) | Home runtime | Merged into `develop` with gateway/container CI green |
+| [#18](https://github.com/gozhiyuan/omnimemory/pull/18) | Text memory/MCP/web | Merged into `develop` |
 
 Review may proceed concurrently. Merge #16 before the runtime and capture PRs; rebase/update dependent bases as appropriate after it lands. #15 can merge independently. No merge is performed merely by recording this order.

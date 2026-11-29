@@ -9,10 +9,9 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .db.models import User
+from .changes import lock_owner, record_change
 from .db.text_memory_models import TextMemory, TextMemoryRevision
 
 
@@ -25,16 +24,8 @@ def request_fingerprint(payload: dict) -> str:
 
 
 async def _lock_owner(session: AsyncSession, user_id: UUID) -> None:
-    """Serialize each owner's writes before allocating change-feed sequence IDs.
-
-    PostgreSQL sequences alone do not establish commit order. Holding the user
-    row lock until commit prevents a cursor from skipping an earlier, still
-    uncommitted change belonging to the same owner.
-    """
-    await session.execute(
-        insert(User).values(id=user_id).on_conflict_do_nothing(index_elements=[User.id])
-    )
-    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
+    """Serialize each owner's writes; see ``app.changes`` for why."""
+    await lock_owner(session, user_id)
 
 
 async def get_owned_memory(
@@ -143,6 +134,7 @@ async def capture_text(
                 snapshot=_snapshot(memory),
             )
         )
+        await record_change(session, user_id, "text_memory", memory.id, "created", revision=1)
         await session.commit()
         return memory, True
     except Exception:
@@ -179,6 +171,9 @@ async def correct_text(
                 kind="corrected",
                 snapshot=_snapshot(memory, reason=reason),
             )
+        )
+        await record_change(
+            session, user_id, "text_memory", memory.id, "corrected", revision=memory.revision
         )
         await session.commit()
         return memory
@@ -223,6 +218,9 @@ async def delete_text(
                 kind="deleted",
                 snapshot={},
             )
+        )
+        await record_change(
+            session, user_id, "text_memory", memory.id, "deleted", revision=memory.revision
         )
         await session.commit()
         return memory

@@ -147,13 +147,13 @@ def create_memory_mcp(settings: Settings) -> FastMCP:
 
     @server.tool(annotations=read)
     async def get_changes(ctx: Context, after: int = 0, limit: int = 50) -> dict:
-        """Get this owner's text changes and deletion tombstones; media changes are not implemented yet."""
+        """Get this owner's text and media changes and deletion tombstones (identifiers only)."""
         user = _user(ctx, "memory:read")
         if not 0 <= after <= 9_223_372_036_854_775_807 or not 1 <= limit <= 100:
             raise ToolError("Invalid change cursor or limit.")
         async with get_sessionmaker()() as session:
             result = await text_memories.get_text_memory_changes(after=after, limit=limit, user=user, session=session)
-            return {"scope": "text_memories", **result.model_dump(mode="json")}
+            return {"scope": "memory", **result.model_dump(mode="json")}
 
     if settings.mcp_text_capture_enabled and settings.text_capture_enabled:
         @server.tool(annotations=ToolAnnotations(

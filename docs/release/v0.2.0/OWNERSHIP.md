@@ -16,7 +16,7 @@ Paths above omit the common `services/api/` prefix where appropriate. A branch n
 ## Shared ownership rules
 
 - Root is the single editor/integrator for shared auth/config/model registration/router/CI/lockfile surfaces. Other workers request changes with the proposed interface and consumer.
-- Migration numbers are reserved: 014 identity, 015 selective text memory, 016 upload ownership ledger, 017 device owner binding. Do not renumber another worker's migration independently.
+- Migration numbers are reserved: 014 identity, 015 selective text memory, 016 upload ownership ledger, 017 device owner binding, 018 unified memory change log, 019 households/memberships/grants, 020 processing jobs/outbox, 021 resumable upload sessions, 022 audit events. Do not renumber another worker's migration independently.
 - Workers use separate worktrees and only commit their owned changes. Preserve existing user edits and other worktrees.
 - Root integrates one consistent commit route, records dependency SHAs, and creates coherent capability PRs. Workers do not push the shared integration branch or merge main.
 - Non-authors review permission, deletion, migration, and persistence behavior before completion claims.

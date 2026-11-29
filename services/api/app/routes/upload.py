@@ -13,6 +13,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import AuthUser, get_current_user, require_scope
+from ..changes import record_change
 from ..config import get_settings
 from ..db.models import SourceItem, User
 from ..db.session import get_session
@@ -182,6 +183,7 @@ async def ingest_item(
         UploadObject.storage_key == request.storage_key,
         UploadObject.user_id == user_id,
     ))
+    await record_change(session, user_id, "source_item", item_id, "created")
     await session.commit()
 
     payload = _build_payload(request, item_id, user_id)
@@ -257,6 +259,8 @@ async def ingest_batch(
             UploadObject.storage_key.in_([item.storage_key for _, item in valid_entries]),
             UploadObject.user_id == user_id,
         ))
+        for source_item in source_items:
+            await record_change(session, user_id, "source_item", source_item.id, "created")
         await session.commit()
 
         for (index, item), source_item in zip(valid_entries, source_items):

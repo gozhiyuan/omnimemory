@@ -30,8 +30,9 @@ aborts expired multipart uploads so partial parts do not accumulate.
 All session routes require `memory:write`. Sessions are visible only to their
 owner.
 
-## Not yet verified
+## Browser validation
 
-Real iPhone and Android interruptions (switching networks, backgrounding the
-app, cellular handover) have not been tested. The web client does not use
-sessions yet.
+The web client uses upload sessions for large files. Browser tests cover
+resumption after simulated interruptions. Real iPhone and Android network
+switching and backgrounding remain open in the
+[household walkthrough](release/v0.2.0/VALIDATION.md#one-day-household-walkthrough).

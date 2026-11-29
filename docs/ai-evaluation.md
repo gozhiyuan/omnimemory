@@ -32,6 +32,14 @@ uv run python -m app.scripts.ai_eval --max-usd 0.50 --language zh --out eval-rep
 
 In the home runtime: `docker compose -f compose.home.yml exec api /app/.venv/bin/python -m app.scripts.ai_eval --max-usd 0.50`.
 
+On a clean checkout, settings validation still requires `REDIS_URL` and
+`QDRANT_URL`. A dry run accepts loopback URLs with no servers running:
+
+```bash
+REDIS_URL=redis://127.0.0.1:6379/0 QDRANT_URL=http://127.0.0.1:6333 \
+  uv run python -m app.scripts.ai_eval --dry-run --max-usd 0.01
+```
+
 - `--max-usd` is required. Spending is checked before every call and the run
   stops once the recorded estimate reaches the cap. The last call may exceed
   the estimate. Paid runs refuse models without prices and stop when a call

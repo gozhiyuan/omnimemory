@@ -7,6 +7,7 @@ key (`omni_sk_...`) or an OIDC access token from your identity provider.
 | Client situation | Status |
 |---|---|
 | Local clients that let you set a header (Claude Code, Claude Desktop through a header-capable bridge, MCP Inspector) | Supported by the server; protocol tested in CI |
+| Codex running on the Mac or another trusted tailnet device | Compatible HTTP transport and bearer-token configuration. Household run pending. |
 | Hosted assistants that require OAuth discovery for remote MCP servers | **Not supported yet**: OmniMemory does not publish OAuth authorization-server metadata for MCP |
 | Clients reaching a Tailscale-only address from cloud servers | Not reachable: Tailscale is private by design |
 
@@ -31,6 +32,27 @@ with `after=0`.
 None of the hosted ChatGPT or Claude account integrations have been verified
 against this server. Record each verified client, plan, and platform in
 `docs/release/v0.2.0/VALIDATION.md`.
+
+## Local Codex
+
+Add the following to the local `~/.codex/config.toml`. Set the secret in
+the environment of the Codex process and use a read-only OmniMemory key
+for the initial test.
+
+```toml
+[mcp_servers.omnimemory]
+url = "https://<home-tailnet-host>/api/mcp/"
+bearer_token_env_var = "OMNIMEMORY_MCP_TOKEN"
+
+[mcp_servers.notion]
+url = "https://mcp.notion.com/mcp"
+```
+
+Run `codex mcp login notion` if testing the journal handoff. Start a new
+local Codex session and use `/mcp` to check connected servers. Follow the
+[one-day walkthrough](release/v0.2.0/VALIDATION.md#one-day-household-walkthrough).
+See the [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp)
+and [Notion setup](https://developers.notion.com/guides/mcp/get-started-with-mcp).
 
 ## Claude Code (first journal test)
 

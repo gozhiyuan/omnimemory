@@ -100,7 +100,13 @@ based on it. Each PR records its own tests; real-device rows are tracked in
 | #36 | WEB-01 Family and Processing pages |
 | #37 | REL-01 inventory; APP-01 to 04, DOC-01, NET-01, QA-01, PROD-01 documentation |
 
-Still open: MEM-01 event-to-media evidence links beyond `source_item_ids`,
-MEM-03 assertions for media, VOICE-01 narration linking, remaining web pages
-(budget, corrections, people, resumable-upload client), OAuth for hosted MCP
-clients, and every hardware/account row in VALIDATION.md.
+Still open for v0.2.0: remaining web pages (AI budget, corrections, people),
+startup and recovery fixes from the local full-stack run, the Gemini quality
+and cost evaluation, and every hardware/account row in VALIDATION.md. The
+resumable-upload client is in review (#42).
+
+Moved to v0.2.1 ([D-24](DECISIONS.md)): VOICE-01 narration linking, MEM-01
+event-to-media evidence links beyond `source_item_ids`, and MEM-03 sourced
+assertions for media. Hosted ChatGPT access (MCP OAuth and a reachable
+endpoint) is a separate milestone ([D-25](DECISIONS.md)); the first journal
+test uses Claude Code with a bearer header.

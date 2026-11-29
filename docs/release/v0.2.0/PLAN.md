@@ -148,11 +148,14 @@ These are source-review findings, not a home Mac audit, historical secret audit,
 | Capability | Scope |
 |---|---|
 | Photo/audio/video/original text memory ingestion | P1 |
-| Transcription, descriptions, segments, times, events, provenance | P1 |
+| Transcription, descriptions, segments, times, provenance | P1 |
+| Voice-log narration linked to events and media (VOICE-01, MEM-01) | v0.2.1 ([D-24](DECISIONS.md)) |
 | Private libraries/Family sharing/revocation | P0/P1 |
 | Hybrid retrieval, evidence, index migration | P1 |
-| Sourced assertions, person labels, aliases, relationship corrections | P1; no authoritative contact database |
-| API, change cursor, default read-only MCP | P1; actual client availability tested separately |
+| Person labels, aliases, relationship corrections | P1; no authoritative contact database |
+| Sourced assertions from media with correction (MEM-03) | v0.2.1 ([D-24](DECISIONS.md)) |
+| API, change cursor, default read-only MCP | P1; actual client availability tested separately. First client: Claude Code with a bearer header ([D-25](DECISIONS.md)) |
+| MCP OAuth and a reachable endpoint for hosted ChatGPT | Separate milestone ([D-25](DECISIONS.md)) |
 | Selected chat/text capture API and minimal MCP write | P1; separately enabled/scoped; no other write capability implied |
 | Selective importer for full chat export files | P2; manual export, no promised continuous synchronization |
 | Mac mini, SSD, Tailscale, backup/restore | P0/P1 |
@@ -1010,10 +1013,10 @@ Security is an integration dependency. B/C/D/E/F may develop against contracts i
 | ING-03 | iPhone Photos/Files/HEIC/MOV/M4A | P1 | B/F |
 | ING-04 | Per-user Google Picker/download recovery | P1 | B |
 | JOB-01 | Database jobs/outbox/checkpoints/stage-specific reruns | P0/P1 | C/E |
-| VOICE-01 | Narration/original text/transcription/time parsing | P1 | C |
-| MEM-01 | Events/media matching/EvidenceLink/briefs | P1 | C |
+| VOICE-01 | Narration/original text/transcription/time parsing | v0.2.1 (D-24) | C |
+| MEM-01 | Events/media matching/EvidenceLink/briefs | v0.2.1 (D-24) | C |
 | MEM-02 | Person labels/context aliases/external references | P1 | A/C |
-| MEM-03 | Sourced assertions/precision/uncertainty/correction | P1 | C |
+| MEM-03 | Sourced assertions/precision/uncertainty/correction | v0.2.1 (D-24) | C |
 | QUAL-01 | Source coverage/unprocessed status/bundle as-of | P1 | B/C |
 | ING-05 | Auto-capture grouping/representative analysis/budgets | P1 | B/C/D |
 | COR-01 | Unified corrections/event/index/cache propagation | P1 | A/C/D |

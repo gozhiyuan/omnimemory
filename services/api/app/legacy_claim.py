@@ -54,15 +54,17 @@ def reassign_vector_owner(old: UUID, new: UUID) -> None:
     from .config import get_settings
     from .vectorstore import get_qdrant_client
 
+    from .embedding_profiles import profile_collections
+
     settings = get_settings()
     client = get_qdrant_client()
-    if not client.collection_exists(settings.qdrant_collection):
-        return
-    client.set_payload(
-        collection_name=settings.qdrant_collection,
-        payload={"user_id": str(new)},
-        points=qmodels.Filter(must=[qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=str(old)))]),
-    )
+    # Every embedding profile's collection, so a later rollback stays consistent.
+    for collection in profile_collections(client, settings.qdrant_collection):
+        client.set_payload(
+            collection_name=collection,
+            payload={"user_id": str(new)},
+            points=qmodels.Filter(must=[qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=str(old)))]),
+        )
 
 
 async def claim(factory, from_user: UUID, to_user: UUID, *, apply: bool,

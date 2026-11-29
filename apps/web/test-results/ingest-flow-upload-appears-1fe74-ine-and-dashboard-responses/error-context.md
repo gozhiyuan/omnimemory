@@ -1,0 +1,91 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e3]:
+  - complementary [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e6]:
+        - generic [ref=e7]: O
+        - generic [ref=e8]: OmniMemory
+      - paragraph [ref=e9]: Menu
+      - navigation "Desktop navigation" [ref=e10]:
+        - button "Timeline" [ref=e11] [cursor=pointer]:
+          - img [ref=e12]
+          - generic [ref=e16]: Timeline
+        - button "Assistant" [ref=e17] [cursor=pointer]:
+          - img [ref=e18]
+          - generic [ref=e20]: Assistant
+        - button "Ingest" [ref=e21] [cursor=pointer]:
+          - img [ref=e22]
+          - generic [ref=e25]: Ingest
+        - button "Memories" [ref=e26] [cursor=pointer]:
+          - img [ref=e27]
+          - generic [ref=e30]: Memories
+        - button "Family" [ref=e31] [cursor=pointer]:
+          - img [ref=e32]
+          - generic [ref=e37]: Family
+        - button "Processing" [ref=e38] [cursor=pointer]:
+          - img [ref=e39]
+          - generic [ref=e41]: Processing
+        - button "Dashboard" [ref=e42] [cursor=pointer]:
+          - img [ref=e43]
+          - generic [ref=e48]: Dashboard
+        - button "Settings" [ref=e49] [cursor=pointer]:
+          - img [ref=e50]
+          - generic [ref=e53]: Settings
+    - generic [ref=e54]:
+      - generic [ref=e55]:
+        - generic [ref=e56]: Theme
+        - generic [ref=e57]:
+          - button "Toggle dark mode" [ref=e58] [cursor=pointer]:
+            - img [ref=e59]
+          - tooltip "Switch to dark mode"
+      - generic [ref=e61]:
+        - generic [ref=e62]: U
+        - generic [ref=e63]:
+          - paragraph [ref=e64]: User
+          - paragraph [ref=e65]: English UI
+  - main [ref=e66]:
+    - generic [ref=e67]:
+      - generic [ref=e68]:
+        - heading "Ingestion Pipeline" [level=1] [ref=e69]
+        - paragraph [ref=e70]: Upload photos, videos, or connect external accounts.
+      - generic [ref=e71]:
+        - generic [ref=e72]:
+          - heading "Manual Upload" [level=2] [ref=e73]
+          - generic [ref=e74]:
+            - button "Choose File" [ref=e75] [cursor=pointer]
+            - generic:
+              - img
+            - paragraph: Click to upload or drag and drop
+            - paragraph: "Supported: JPG, PNG, MP4, MOV, MP3, WAV (Max 5GB per batch)"
+          - generic [ref=e76]:
+            - generic [ref=e77]:
+              - generic [ref=e78]: 1 files selected
+              - button "Clear all" [ref=e79] [cursor=pointer]
+            - generic [ref=e81]:
+              - generic [ref=e82]:
+                - img [ref=e83]
+                - generic [ref=e88]: playwright-test.png
+              - button [ref=e89] [cursor=pointer]:
+                - img [ref=e90]
+            - button "Start Processing" [ref=e93] [cursor=pointer]
+          - generic [ref=e94]:
+            - img [ref=e95]
+            - generic [ref=e97]: Failed to fetch
+        - generic [ref=e98]:
+          - heading "Connected Sources" [level=2] [ref=e99]
+          - generic [ref=e100]:
+            - generic [ref=e101]:
+              - generic [ref=e102]:
+                - img "Google" [ref=e104]
+                - generic [ref=e105]:
+                  - heading "Google Photos" [level=3] [ref=e106]
+                  - paragraph [ref=e107]:
+                    - img [ref=e108]
+                    - text: Not connected
+              - generic [ref=e110]:
+                - button "Connect" [ref=e111] [cursor=pointer]
+                - button "Select photos" [disabled] [ref=e112]
+            - generic [ref=e113]: Failed to fetch
+```

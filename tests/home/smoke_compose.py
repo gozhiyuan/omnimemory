@@ -13,9 +13,10 @@ import select
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 from uuid import UUID, uuid4
 import wave
 
@@ -103,7 +104,15 @@ class Project:
             if response.status != expected:
                 # Signed URLs and bearer tokens must never enter runner logs.
                 route = urlsplit(path).path
-                raise AssertionError(f"{method} {route}: expected HTTP {expected}, got {response.status}")
+                code = ""
+                if route.startswith("/objects/"):
+                    try:
+                        value = ElementTree.fromstring(body).findtext("Code") or ""
+                        if value.isascii() and value.isalnum():
+                            code = f" ({value})"
+                    except ElementTree.ParseError:
+                        pass
+                raise AssertionError(f"{method} {route}: expected HTTP {expected}, got {response.status}{code}")
             return body
 
     def api(self, method: str, path: str, token: str | None = None, **kwargs):
@@ -167,12 +176,16 @@ def wav_fixture(amplitude: int) -> bytes:
 
 
 def ingest(project: Project, owner: str, filename: str, payload: bytes, external_id: str):
-    upload = project.api("POST", "/storage/upload-url", owner,
-                         data={"filename": filename, "content_type": "audio/wav"})
-    signed = project.signed_path(upload["url"])
-    project.request("PUT", signed, data=payload, headers=upload["headers"])
+    upload = project.api("POST", "/storage/upload-sessions", owner, data={
+        "idempotency_key": external_id, "filename": filename,
+        "content_type": "audio/wav", "size_bytes": len(payload),
+    })
+    session_path = f"/storage/upload-sessions/{upload['session_id']}"
+    signed = project.api("POST", f"{session_path}/parts", owner, data={"part_numbers": [1]})
+    project.request("PUT", project.signed_path(signed["urls"]["1"]), data=payload)
+    upload = project.api("POST", f"{session_path}/complete", owner, data={"parts": []})
     options = {
-        "storage_key": upload["key"], "item_type": "audio", "content_type": "audio/wav",
+        "storage_key": upload["storage_key"], "item_type": "audio", "content_type": "audio/wav",
         "original_filename": filename, "size_bytes": len(payload), "duration_sec": 1,
         "captured_at": datetime.now(UTC).isoformat(), "external_id": external_id,
     }
@@ -237,7 +250,7 @@ def download(project: Project, token: str, key: str, expected: int = 200):
 
 def exercise(source: Project, target: Project, owner: str, member: str) -> None:
     source.run("config", "--quiet")
-    source.run("build", "api", "gateway")
+    source.run("build", "migrate", "gateway")
     source.run("up", "-d", "--wait", "--wait-timeout", "180")
     source.ready()
 

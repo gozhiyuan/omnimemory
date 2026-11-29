@@ -5,6 +5,7 @@ OMNIMEMORY_TEST_S3_ACCESS_KEY / OMNIMEMORY_TEST_S3_SECRET_KEY), e.g. a
 disposable RustFS container. A random bucket is created per test.
 """
 
+import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -132,13 +133,39 @@ async def test_interrupted_upload_resumes_completes_and_ingests_once(as_user, da
     again = await client.post(f"/storage/upload-sessions/{sid}/complete", json={"parts": []})
     assert again.json()["storage_key"] == key  # retried completion is a no-op
 
-    first = await client.post("/upload/ingest", json={"storage_key": key, "item_type": "video"})
-    retry = await client.post("/upload/ingest", json={"storage_key": key, "item_type": "video"})
+    ingest = {"storage_key": key, "item_type": "video"}
+    first, retry = await asyncio.gather(
+        client.post("/upload/ingest", json=ingest),
+        client.post("/upload/ingest", json=ingest),
+    )
     assert first.status_code == retry.status_code == 200
     assert first.json()["item_id"] == retry.json()["item_id"]
     async with database() as db:
         assert len((await db.execute(select(SourceItem))).scalars().all()) == 1
         assert len((await db.execute(select(ProcessingJob))).scalars().all()) == 1
+
+
+async def test_reselecting_an_expired_upload_renews_the_same_session(as_user, database):
+    client = as_user(await _owner(database))
+    payload = {
+        "idempotency_key": "renewable", "filename": "clip.mov",
+        "content_type": "video/quicktime", "size_bytes": 2048,
+    }
+    original = (await client.post("/storage/upload-sessions", json=payload)).json()
+    sid = original["session_id"]
+    async with database() as db:
+        row = await db.get(UploadSession, sid)
+        previous_upload = row.provider_upload_id
+        row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        await db.commit()
+
+    renewed = await client.post("/storage/upload-sessions", json=payload)
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["session_id"] == sid and renewed.json()["status"] == "active"
+    async with database() as db:
+        row = await db.get(UploadSession, sid)
+        assert row.provider_upload_id != previous_upload
+        assert row.expires_at > datetime.now(UTC)
 
 
 async def test_completion_rejects_a_size_mismatch(as_user, database):

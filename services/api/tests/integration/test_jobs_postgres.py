@@ -264,3 +264,93 @@ async def test_owner_sees_job_status_and_can_request_reprocessing(database, brok
             assert (await client.post(f"/timeline/items/{item_id}/reprocess")).status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+# Recovery timing. A healthy stage holds the job row lock for its whole
+# duration (run_pipeline: lease, step, checkpoint, commit), so recovery never
+# depends on the heartbeat for it. A dead worker's connection, and lock, are
+# gone, so only HEARTBEAT_TIMEOUT stands between a crash and the retry.
+
+async def test_a_crashed_worker_is_retried_within_minutes(database):
+    assert jobs.HEARTBEAT_TIMEOUT <= timedelta(minutes=5)
+    owner, item_id = await _item(database)
+    async with database() as session:
+        job = await jobs.enqueue_item_job(session, owner, item_id, {})
+        await session.commit()
+        await jobs.start_job(session, job.id)
+        stored = await session.get(ProcessingJob, job.id)
+        stored.heartbeat_at = datetime.now(UTC) - jobs.HEARTBEAT_TIMEOUT + timedelta(seconds=30)
+        await session.commit()
+        assert await jobs.recover_stale(session) == 0  # not yet
+        stored.heartbeat_at = datetime.now(UTC) - jobs.HEARTBEAT_TIMEOUT - timedelta(seconds=5)
+        await session.commit()
+        assert await jobs.recover_stale(session) == 1
+
+
+async def test_a_healthy_stage_longer_than_the_timeout_is_not_retried(database, broker, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(jobs, "HEARTBEAT_TIMEOUT", timedelta(milliseconds=200))
+    owner, item_id = await _item(database)
+    async with database() as session:
+        job = await jobs.enqueue_item_job(session, owner, item_id, {"item_id": str(item_id)})
+        await session.commit()
+
+    async def slow_pipeline(session, item, payload, on_step_done=None, on_step_start=None):
+        # Same order as pipeline.runner.run_pipeline: lease, work, checkpoint, commit.
+        for name in ("fetch_blob", "video_understanding"):
+            await on_step_start()
+            await asyncio.sleep(1.5)  # a long model call, far beyond the timeout
+            await on_step_done(name)
+            await session.commit()
+
+    async def no_openclaw(session, item):
+        return None
+
+    monkeypatch.setattr(worker, "run_pipeline", slow_pipeline)
+    monkeypatch.setattr(worker, "_sync_openclaw_contexts_for_item", no_openclaw)
+    monkeypatch.setattr(worker, "isolated_session", database)
+    recovered = []
+
+    async def sweeper():
+        while True:
+            async with database() as recovery:
+                recovered.append(await jobs.recover_stale(recovery))
+            await asyncio.sleep(0.1)
+
+    sweeping = asyncio.create_task(sweeper())
+    try:
+        result = await worker._process_payload({"item_id": str(item_id), "job_id": str(job.id)})
+    finally:
+        sweeping.cancel()
+    assert result["status"] == "completed"
+    assert len(recovered) > 10 and sum(recovered) == 0
+    stored = await _job(database, job.id)
+    assert stored.status == "succeeded" and stored.attempts == 1
+
+
+async def test_a_worker_whose_connection_dies_mid_stage_is_recovered(database, monkeypatch):
+    monkeypatch.setattr(jobs, "HEARTBEAT_TIMEOUT", timedelta(milliseconds=200))
+    owner, item_id = await _item(database)
+    async with database() as setup:
+        job = await jobs.enqueue_item_job(setup, owner, item_id, {})
+        await setup.commit()
+    dying = database()
+    await jobs.start_job(dying, job.id)
+    await jobs.require_lease(dying, job.id, 1)  # mid-stage: holds the row lock
+    pid = (await dying.execute(text("select pg_backend_pid()"))).scalar_one()
+    async with database() as recovery:
+        assert await jobs.recover_stale(recovery) == 0  # the live lock protects it
+        # What happens when the worker container is killed: its connection ends.
+        await recovery.execute(text("select pg_terminate_backend(:pid)"), {"pid": pid})
+        await recovery.commit()
+    import asyncio
+    await asyncio.sleep(0.3)
+    async with database() as recovery:
+        assert await jobs.recover_stale(recovery) == 1
+    recovered = await _job(database, job.id)
+    assert recovered.status == "queued" and "stopped responding" in recovered.last_error
+    try:
+        await dying.close()
+    except Exception:
+        pass

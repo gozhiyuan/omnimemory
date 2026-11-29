@@ -41,10 +41,10 @@ async function runningWriters(root: string, compose: string[]): Promise<string[]
 }
 
 async function offlineBackup(
-  root: string, compose: string[], { allowSameDisk = false, resumeOnSuccess = true } = {},
+  root: string, compose: string[], { allowSameDisk = false, resumeOnSuccess = true, buildImage = true } = {},
 ): Promise<number> {
-  // Build only the operator image first so the new backup command can read the old database.
-  if (await run([...compose, "--profile", "ops", "build", "backup"], root) !== 0) return 1;
+  // Migrate is the sole builder of the image shared with the backup service.
+  if (buildImage && await run([...compose, "build", "migrate"], root) !== 0) return 1;
   const running = await runningWriters(root, compose);
   let backupCode = 1;
   let restartCode = 0;
@@ -81,7 +81,7 @@ export async function homeRestore(path: string, options: HomeOptions & { reconci
     console.log(chalk.red("  Stop gateway, API, worker and beat before restoring into an empty project."));
     process.exit(1);
   }
-  if (await run([...compose, "--profile", "ops", "build", "backup"], root) !== 0) process.exit(1);
+  if (await run([...compose, "build", "migrate"], root) !== 0) process.exit(1);
   if (await run([...compose, "up", "-d", "postgres", "rustfs", "qdrant"], root) !== 0) process.exit(1);
   if (await run([...compose, "run", "--rm", "storage-init"], root) !== 0) process.exit(1);
   const args = [...compose, "--profile", "ops", "run", "--rm", "backup", "restore", path];
@@ -147,7 +147,7 @@ export async function homeUpgrade(options: HomeOptions & { skipBackup?: boolean 
   if ((await run([...compose, "build"], root)) !== 0) process.exit(1);
   if (!options.skipBackup) {
     console.log(chalk.blue("  Taking a backup before upgrading..."));
-    if (await offlineBackup(root, compose, { resumeOnSuccess: false }) !== 0) {
+    if (await offlineBackup(root, compose, { resumeOnSuccess: false, buildImage: false }) !== 0) {
       console.log(chalk.red("  Backup failed. Upgrade cancelled."));
       process.exit(1);
     }

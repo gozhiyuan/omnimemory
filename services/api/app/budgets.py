@@ -54,6 +54,37 @@ async def budget_status(session: AsyncSession, user_id: UUID) -> BudgetStatus:
                         spent_usd=float(spent or 0.0), month_start=start)
 
 
+async def month_breakdown(session: AsyncSession, user_id: UUID, start: datetime) -> list[dict]:
+    """This month's recorded AI spend per step and model, most expensive first."""
+    rows = (await session.execute(
+        select(AiUsageEvent.step_name, AiUsageEvent.model, func.count(),
+               func.coalesce(func.sum(AiUsageEvent.cost_usd), 0.0))
+        .where(AiUsageEvent.user_id == user_id, AiUsageEvent.created_at >= start)
+        .group_by(AiUsageEvent.step_name, AiUsageEvent.model)
+    )).all()
+    breakdown = [{"step": step, "model": model, "events": int(count), "cost_usd": round(float(cost or 0.0), 6)}
+                 for step, model, count, cost in rows]
+    return sorted(breakdown, key=lambda row: (-row["cost_usd"], row["step"], row["model"]))
+
+
+async def set_monthly_budget(session: AsyncSession, user_id: UUID, budget_usd: float | None) -> None:
+    """Change only settings.ai.monthly_budget_usd, keeping every other setting."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    from .db.models import UserSettings
+
+    await session.execute(insert(UserSettings).values(user_id=user_id, settings={})
+                          .on_conflict_do_nothing(index_elements=[UserSettings.user_id]))
+    record = (await session.execute(
+        select(UserSettings).where(UserSettings.user_id == user_id).with_for_update()
+    )).scalar_one()
+    settings = dict(record.settings or {})
+    settings["ai"] = {**(settings.get("ai") or {}), "monthly_budget_usd": budget_usd}
+    record.settings = settings
+    record.updated_at = datetime.now(UTC)
+    await session.commit()
+
+
 async def resume_paused(session: AsyncSession, limit: int = 500) -> int:
     """Re-queue paused items for people who are back under budget."""
     from .jobs import dispatch_jobs, enqueue_item_job

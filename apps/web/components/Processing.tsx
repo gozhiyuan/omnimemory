@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
 import { listJobs, ProcessingJob, reprocessItem } from '../services/family';
+import { AiBudgetPausedNotice } from './AiBudgetCard';
 
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800';
 
@@ -49,6 +50,7 @@ export const Processing: React.FC = () => {
       <p className="text-sm text-slate-600 dark:text-slate-300">
         Uploads are saved before analysis. Analysis retries automatically; items that still fail are listed here.
       </p>
+      <AiBudgetPausedNotice />
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       {jobs.length === 0 ? (
         <p className="text-sm text-slate-600 dark:text-slate-300">Nothing is being processed.</p>

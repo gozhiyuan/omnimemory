@@ -39,3 +39,6 @@ apps/web/playwright-report/
 
 # Local settings (copy from omnimemory.example.yaml)
 omnimemory.yaml
+
+# Synthetic AI evaluation fixtures are part of the repository.
+!services/api/eval/fixtures/

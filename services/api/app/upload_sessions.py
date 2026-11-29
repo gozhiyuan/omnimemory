@@ -61,16 +61,25 @@ async def create_session(
         raise HTTPException(status_code=413, detail="File exceeds the resumable upload limit")
     existing = (await session.execute(select(UploadSession).where(
         UploadSession.user_id == user_id, UploadSession.idempotency_key == idempotency_key,
-    ))).scalar_one_or_none()
+    ).with_for_update())).scalar_one_or_none()
     if existing is not None:
         if (existing.filename, existing.content_type, existing.size_bytes) != (filename, content_type, size_bytes):
             raise HTTPException(status_code=409, detail="Idempotency key was already used for a different file")
-        return existing
+        if existing.status == "completed" or (existing.status == "active" and existing.expires_at > _now()):
+            return existing
 
     storage = get_storage_provider()
     _require_multipart(storage)
     key = f"{upload_prefix(user_id)}/{uuid4()}-{safe_name}"
+    if existing is not None and existing.status == "active":
+        await asyncio.to_thread(storage.abort_multipart, existing.storage_key, existing.provider_upload_id)
     upload_id = await asyncio.to_thread(storage.create_multipart, key, content_type)
+    if existing is not None:
+        # Keep the caller's stable identity when starting over after expiry or cancellation.
+        existing.storage_key, existing.provider_upload_id = key, upload_id
+        existing.status, existing.expires_at = "active", _now() + SESSION_TTL
+        await session.commit()
+        return existing
     await session.execute(insert(User).values(id=user_id).on_conflict_do_nothing(index_elements=[User.id]))
     upload = UploadSession(
         user_id=user_id, idempotency_key=idempotency_key, storage_key=key, provider_upload_id=upload_id,
@@ -90,8 +99,10 @@ async def create_session(
     return upload
 
 
-async def get_owned(session: AsyncSession, user_id: UUID, session_id: UUID) -> UploadSession:
-    upload = await session.get(UploadSession, session_id)
+async def get_owned(
+    session: AsyncSession, user_id: UUID, session_id: UUID, *, lock: bool = False,
+) -> UploadSession:
+    upload = await session.get(UploadSession, session_id, with_for_update=lock)
     if upload is None or upload.user_id != user_id:
         raise HTTPException(status_code=404, detail="Upload session not found")
     if upload.status == "active" and upload.expires_at <= _now():

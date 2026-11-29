@@ -204,7 +204,7 @@ async def complete_upload_session(
     session: AsyncSession = Depends(get_session),
 ) -> UploadSessionOut:
     require_scope(user, "memory:write")
-    upload = await upload_sessions.get_owned(session, user.id, session_id)
+    upload = await upload_sessions.get_owned(session, user.id, session_id, lock=True)
     upload = await upload_sessions.complete(session, upload, [p.model_dump() for p in request.parts])
     return _session_out(upload)
 
@@ -216,5 +216,5 @@ async def cancel_upload_session(
     session: AsyncSession = Depends(get_session),
 ) -> UploadSessionOut:
     require_scope(user, "memory:write")
-    upload = await upload_sessions.get_owned(session, user.id, session_id)
+    upload = await upload_sessions.get_owned(session, user.id, session_id, lock=True)
     return _session_out(await upload_sessions.abort(session, upload))

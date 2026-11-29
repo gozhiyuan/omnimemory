@@ -4,7 +4,14 @@ import { toast } from './toast';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
-type ApiOptions = RequestInit & { json?: unknown };
+type ApiOptions = RequestInit & { json?: unknown; quiet?: boolean };
+
+/** A non-2xx API response. Network failures still reject with fetch's TypeError. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 const buildUrl = (path: string) => {
   if (path.startsWith('http://') || path.startsWith('https://')) {
@@ -22,7 +29,7 @@ const formatError = async (response: Response) => {
 };
 
 export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Promise<T> => {
-  const { json, headers, ...rest } = options;
+  const { json, headers, quiet, ...rest } = options;
   const requestHeaders: HeadersInit = { ...headers };
 
   let body = rest.body;
@@ -36,6 +43,7 @@ export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Pro
   }
 
   const notifyFailure = (message: string, status?: number) => {
+    if (quiet) return;
     const title = status
       ? translateFromStorage('Request failed ({status})', { status })
       : translateFromStorage('Request failed');
@@ -56,7 +64,7 @@ export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Pro
     }
     const message = await formatError(response);
     notifyFailure(message, response.status);
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   if (response.status === 204) {
     return null as T;
@@ -68,6 +76,10 @@ export const apiGet = async <T>(path: string): Promise<T> => apiRequest<T>(path)
 
 export const apiPost = async <T>(path: string, json?: unknown): Promise<T> =>
   apiRequest<T>(path, { method: 'POST', json });
+
+/** POST without an error toast, for callers that retry and report failures themselves. */
+export const apiPostQuiet = async <T>(path: string, json?: unknown): Promise<T> =>
+  apiRequest<T>(path, { method: 'POST', json, quiet: true });
 
 export const apiPostForm = async <T>(path: string, form: FormData): Promise<T> =>
   apiRequest<T>(path, { method: 'POST', body: form });

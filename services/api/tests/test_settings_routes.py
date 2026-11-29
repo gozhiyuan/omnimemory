@@ -71,7 +71,7 @@ def test_get_settings_existing(monkeypatch):
 
 def test_update_settings_create_new(monkeypatch):
     """Update settings creates new record."""
-    fake_session = FakeSession([FakeResult()])
+    fake_session = FakeSession([FakeResult(scalar={"theme": "light"})])
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
     app.dependency_overrides[get_current_user_id] = override_current_user_id(TEST_USER_ID)
@@ -91,7 +91,7 @@ def test_update_settings_create_new(monkeypatch):
 
 def test_update_settings_replace_existing(monkeypatch):
     """Update settings replaces existing record."""
-    fake_session = FakeSession([FakeResult()])
+    fake_session = FakeSession([FakeResult(scalar={"theme": "dark", "language": "en"})])
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
     app.dependency_overrides[get_current_user_id] = override_current_user_id(TEST_USER_ID)
@@ -110,7 +110,7 @@ def test_update_settings_replace_existing(monkeypatch):
 
 def test_update_settings_empty_object(monkeypatch):
     """Update settings with empty object is allowed."""
-    fake_session = FakeSession([FakeResult()])
+    fake_session = FakeSession([FakeResult(scalar={})])
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
     app.dependency_overrides[get_current_user_id] = override_current_user_id(TEST_USER_ID)

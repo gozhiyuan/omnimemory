@@ -84,7 +84,10 @@ class S3StorageProvider(StorageProvider):
             raise RuntimeError("S3 endpoint requires access key and secret access key")
 
         addressing_style = "path" if self.settings.s3_force_path_style else "virtual"
-        config = BotoConfig(s3={"addressing_style": addressing_style})
+        # Multipart PUT clients may add an unsigned Content-Type header. V4
+        # signs only the declared headers, while the legacy V2 canonical string
+        # includes Content-Type even when upload_part did not specify it.
+        config = BotoConfig(signature_version="s3v4", s3={"addressing_style": addressing_style})
         client_kwargs: dict[str, Any] = {
             "service_name": "s3",
             "region_name": self.settings.s3_region,

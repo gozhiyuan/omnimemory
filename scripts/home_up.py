@@ -36,10 +36,11 @@ def main() -> int:
     result = subprocess.run(command + ["config", "--quiet"], cwd=root, check=False)
     if result.returncode:
         return result.returncode
-    up = ["up", "-d"]
     if not args.no_build:
-        up.append("--build")
-    return subprocess.run(command + up, cwd=root, check=False).returncode
+        result = subprocess.run(command + ["build"], cwd=root, check=False)
+        if result.returncode:
+            return result.returncode
+    return subprocess.run(command + ["up", "-d"], cwd=root, check=False).returncode
 
 
 if __name__ == "__main__":

@@ -100,7 +100,14 @@ based on it. Each PR records its own tests; real-device rows are tracked in
 | #36 | WEB-01 Family and Processing pages |
 | #37 | REL-01 inventory; APP-01 to 04, DOC-01, NET-01, QA-01, PROD-01 documentation |
 
-Still open: MEM-01 event-to-media evidence links beyond `source_item_ids`,
-MEM-03 assertions for media, VOICE-01 narration linking, remaining web pages
-(budget, corrections, people, resumable-upload client), OAuth for hosted MCP
-clients, and every hardware/account row in VALIDATION.md.
+The next integration includes the resumable browser upload client (#42),
+AI budget UI (#44), startup fixes (#45), Gemini evaluation harness (#46),
+and synthetic assistant workflow verification (#47). The household beta
+still needs the paid Gemini evaluation, corrections and people UI work,
+and the hardware and account checks in [VALIDATION.md](VALIDATION.md).
+
+Moved to v0.2.1 ([D-24](DECISIONS.md)): VOICE-01 narration linking, MEM-01
+event-to-media evidence links beyond `source_item_ids`, and MEM-03 sourced
+assertions for media. Hosted ChatGPT access (MCP OAuth and a reachable
+endpoint) is a separate milestone ([D-25](DECISIONS.md)); the first journal
+test uses Claude Code with a bearer header.

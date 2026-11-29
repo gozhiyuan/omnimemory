@@ -29,3 +29,38 @@ with `after=0`.
 None of the hosted ChatGPT or Claude account integrations have been verified
 against this server. Record each verified client, plan, and platform in
 `docs/release/v0.2.0/VALIDATION.md`.
+
+## Claude Code (first journal test)
+
+The first assistant test uses Claude Code with a bearer header
+([D-25](release/v0.2.0/DECISIONS.md)). Create a key with `memory:read` and
+`memory:write`, then add the server (check `claude mcp add --help` for your
+version's flags):
+
+```bash
+claude mcp add --transport http omnimemory https://<host>/api/mcp/ \
+  --header "Authorization: Bearer omni_sk_..."
+```
+
+Then, in a Claude Code session:
+
+1. "What tools does omnimemory have?" Expect the five tools above.
+2. "Read my day for 2026-11-20 from omnimemory." Expect your items and
+   anything a household member shared (labeled as theirs), and a note that
+   coverage is not complete.
+3. "Remember: <a sentence>." Expect one saved text memory.
+4. "Write tonight's journal to my Obsidian vault at <folder>." For Obsidian,
+   Claude Code writes the Markdown file directly; for Notion, connect Notion's
+   own MCP server. OmniMemory never needs your journal app's credentials.
+5. Make the journal write fail once (for example a read-only folder) and ask
+   it to try again. Expect it to report "saved to memory: yes; journal:
+   failed" and, on retry, not to create a second memory.
+
+`services/api/tests/integration/test_assistant_workflow_postgres.py` checks
+the OmniMemory side of these steps over the real protocol, with real API keys
+and PostgreSQL: tool discovery, reads limited to the key's owner and shared
+items, a read-only key refused on save, one memory after a failed journal
+write and retry, a reused key with different words refused, and a disabled
+save reported separately from the journal. The client's own behavior, your
+account and the journal destination are the manual part; record the result
+in `docs/release/v0.2.0/VALIDATION.md`.

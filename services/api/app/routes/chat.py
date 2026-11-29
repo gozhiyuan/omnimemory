@@ -32,6 +32,7 @@ from ..chat.evidence_builder import build_evidence_hits
 from ..chat.query_understanding import plan_to_dict
 from ..chat.response_generator import ChatPromptInputs, build_chat_prompt
 from ..chat.verifier import verify_response
+from ..ai.untrusted import wrap_untrusted
 from ..config import get_settings
 from ..db.models import (
     ChatAttachment,
@@ -353,7 +354,7 @@ def _format_context_block(entries: list[tuple[ProcessedContext, dict]]) -> str:
         lines.append(
             f"[{idx}] {timestamp}{location_text}\nTitle: {title}\nSummary: {summary}".strip()
         )
-    return "\n\n".join(lines)
+    return wrap_untrusted("memory_records", "\n\n".join(lines))
 
 
 _NO_INFO_HINTS = (

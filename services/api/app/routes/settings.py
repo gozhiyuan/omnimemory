@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import generate_api_key, get_api_key_prefix, get_current_user_id, API_KEY_PREFIX
+from ..db.audit_models import AuditEvent
 from ..db.models import ApiKey, UserSettings
 from ..db.session import get_session
 from ..recaps import resolve_week_window
@@ -297,3 +298,34 @@ async def revoke_api_key(
     await session.commit()
 
     return {"success": True, "message": "API key revoked."}
+
+
+class AuditEventOut(BaseModel):
+    action: str
+    target: dict
+    status_code: int
+    credential_type: str
+    api_key_id: Optional[str] = None
+    created_at: datetime
+
+
+class AuditEventsResponse(BaseModel):
+    events: list[AuditEventOut]
+
+
+@router.get("/settings/audit-events", response_model=AuditEventsResponse)
+async def list_audit_events(
+    limit: int = 100,
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> AuditEventsResponse:
+    """The caller's own audited writes, newest first (interactive session only)."""
+    rows = await session.execute(
+        select(AuditEvent).where(AuditEvent.actor_user_id == user_id)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(max(1, min(limit, 500)))
+    )
+    return AuditEventsResponse(events=[
+        AuditEventOut(action=e.action, target=e.target, status_code=e.status_code,
+                      credential_type=e.credential_type, api_key_id=e.api_key_id, created_at=e.created_at)
+        for e in rows.scalars().all()
+    ])

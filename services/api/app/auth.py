@@ -147,7 +147,7 @@ def _mutation_capability(method: str, template: str | None, path: str) -> str:
 
 
 def _read_requires_session(path: str) -> bool:
-    return path.startswith("/settings/api-keys") or (
+    return path.startswith(("/settings/api-keys", "/settings/audit-events")) or (
         path.startswith("/integrations/") and not path.endswith("/status")
     )
 
@@ -387,6 +387,17 @@ async def _validate_api_key(
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_session),
+    request: Request = None,
+) -> AuthUser:
+    user = await _resolve_current_user(credentials, session)
+    if request is not None:
+        request.state.audit_actor = user
+    return user
+
+
+async def _resolve_current_user(
+    credentials: HTTPAuthorizationCredentials | None,
+    session: AsyncSession,
 ) -> AuthUser:
     settings = get_settings()
     if not settings.auth_enabled:
@@ -425,5 +436,6 @@ async def get_current_user(
 
 
 async def get_current_user_id(request: Request, user: AuthUser = Depends(get_current_user)) -> UUID:
+    request.state.audit_actor = user  # before the scope check, so denials are audited too
     enforce_request_scope(request, user)
     return user.id

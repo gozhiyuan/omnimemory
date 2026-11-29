@@ -10,9 +10,12 @@ from loguru import logger
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from .config import get_settings
+from .audit import AuditMiddleware
+from .logging_redaction import install as install_log_redaction
 from .routes import get_api_router
 
 
+install_log_redaction()
 settings = get_settings()
 mcp_server = None
 mcp_transport = None
@@ -36,6 +39,7 @@ async def lifespan(app):
 
 
 app = FastAPI(title=settings.api_title, version=settings.api_version, lifespan=lifespan)
+app.add_middleware(AuditMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allow_origins or ["*"],

@@ -19,7 +19,7 @@ from ..db.models import User
 from ..db.session import get_session
 from ..db.storage_models import UploadObject
 from ..storage import get_storage_provider
-from ..storage_access import require_owned_download, upload_prefix
+from ..storage_access import require_owned_download, upload_prefix, validate_upload_content_type
 
 router = APIRouter()
 
@@ -61,6 +61,7 @@ async def create_upload_url(
 ) -> UploadUrlResponse:
     require_scope(user, "memory:write")
     settings = get_settings()
+    validate_upload_content_type(request.content_type, "avatars" if request.prefix == "avatars" else "uploads")
 
     prefix = upload_prefix(user.id, request.prefix)
     safe_name = sanitize_filename(request.filename)

@@ -164,12 +164,23 @@ class DeviceConfigResponse(BaseModel):
     burst_interval_sec: int = 180
 
 
+DEFAULT_DEVICE_SECRET = "dev-device-token-secret"
+
+
+def require_device_secret() -> None:
+    """Device tokens signed with the published default secret are forgeable."""
+    settings = get_settings()
+    if settings.device_token_secret == DEFAULT_DEVICE_SECRET and not settings.allow_insecure_dev_auth:
+        raise HTTPException(status_code=503, detail="Set DEVICE_TOKEN_SECRET before pairing devices")
+
+
 @router.post("/pair", response_model=PairResponse)
 async def pair_device(
     request: PairRequest,
     user_id: UUID = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session),
 ) -> PairResponse:
+    require_device_secret()
     settings = get_settings()
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=settings.device_pairing_code_ttl_minutes)

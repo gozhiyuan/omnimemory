@@ -8,9 +8,11 @@ from kombu import Exchange, Queue
 from loguru import logger
 
 from .config import get_settings
+from .logging_redaction import install as install_log_redaction
 
 
 celery_app = Celery("lifelog")
+install_log_redaction()
 
 
 def configure_celery() -> None:

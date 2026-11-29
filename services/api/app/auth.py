@@ -80,6 +80,11 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("POST", "/upload/ingest"): "memory:write",
     ("POST", "/upload/ingest/batch"): "memory:write",
     ("POST", "/storage/upload-url"): "memory:write",
+    ("POST", "/storage/upload-sessions"): "memory:write",
+    ("POST", "/storage/upload-sessions/{session_id}/parts"): "memory:write",
+    ("POST", "/storage/upload-sessions/{session_id}/complete"): "memory:write",
+    # Cancelling an unfinished upload is not deleting a memory.
+    ("DELETE", "/storage/upload-sessions/{session_id}"): "memory:write",
     ("POST", "/api/openclaw/ingest"): "memory:write",
     # Human corrections and curation.
     ("PATCH", "/memory/items/{memory_id}"): "memory:correct",

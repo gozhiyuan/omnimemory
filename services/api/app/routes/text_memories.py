@@ -428,7 +428,8 @@ async def delete_text_memory(
     session: SessionDependency,
     expected_revision: int = Query(ge=1),
 ) -> TextMemoryDeletionResponse:
-    _check_write(user, capability="memory:delete")
+    # Forgetting is never gated on the capture switch: owners can always delete.
+    require_scope(user, "memory:delete")
     memory = await delete_text(
         session, user.id, memory_id, expected_revision=expected_revision
     )

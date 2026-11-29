@@ -5,6 +5,7 @@ import { existsSync } from "fs";
 import { confirm, input, password } from "@inquirer/prompts";
 
 import { envFileExists, readCurrentEnv } from "../utils/env.js";
+import { authEnabled as resolveAuthEnabled, insecureAuthMisconfigured } from "../utils/auth.js";
 import { getRepoRoot, getWebDir } from "../utils/paths.js";
 
 interface StartOptions {
@@ -270,8 +271,7 @@ async function setupAuthentik(): Promise<boolean> {
 }
 
 function isAuthEnabled(): boolean {
-  const env = readCurrentEnv();
-  return String(env.AUTH_ENABLED || "").toLowerCase() === "true";
+  return resolveAuthEnabled(readCurrentEnv());
 }
 
 async function createAuthentikUser(): Promise<boolean> {
@@ -401,6 +401,12 @@ export async function start(options: StartOptions): Promise<void> {
   if (!envFileExists()) {
     console.log(chalk.red("Configuration not found."));
     console.log("Run " + chalk.bold("omni setup") + " first.");
+    process.exit(1);
+  }
+
+  if (insecureAuthMisconfigured(readCurrentEnv())) {
+    console.log(chalk.red("AUTH_ENABLED=false requires ALLOW_INSECURE_DEV_AUTH=true; otherwise every API request returns 503."));
+    console.log("Run " + chalk.bold("omni setup") + " again, or add ALLOW_INSECURE_DEV_AUTH=true to .env for a local-only instance.");
     process.exit(1);
   }
 

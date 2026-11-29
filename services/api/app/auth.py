@@ -151,6 +151,31 @@ def _subject_to_uuid(subject: str, issuer: Optional[str]) -> UUID:
     return uuid5(NAMESPACE_URL, namespace)
 
 
+async def _require_legacy_review(session: AsyncSession, settings: Any) -> None:
+    """Refuse new accounts while pre-binding accounts await operator review.
+
+    Before migration 014 accounts were keyed by email or a different subject
+    hash. Without this guard an existing user whose token lacks a verified
+    email would silently receive a new, empty account after upgrade.
+    """
+    if getattr(settings, "oidc_legacy_review_complete", False):
+        return
+    # The seeded development user is not a person's account; its data is
+    # transferred by the explicit legacy-claim command instead.
+    unbound = select(User.id).where(
+        User.id != DEFAULT_TEST_USER_ID,
+        ~select(UserIdentity.id).where(UserIdentity.user_id == User.id).exists(),
+    ).limit(1)
+    if (await session.execute(unbound)).scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Existing accounts have no identity binding yet. An administrator must link them with "
+                "`python -m app.scripts.bind_oidc_identity` or set OIDC_LEGACY_REVIEW_COMPLETE=true."
+            ),
+        )
+
+
 async def _ensure_oidc_user(session: AsyncSession, payload: dict[str, Any]) -> User:
     """Bind a validated issuer/subject pair; never join accounts by email or UUID sub."""
     issuer, subject = payload.get("iss"), payload.get("sub")
@@ -185,6 +210,7 @@ async def _ensure_oidc_user(session: AsyncSession, payload: dict[str, Any]) -> U
             if bound is not None:
                 return bound
         raise HTTPException(status_code=409, detail="Existing account requires an administrator-reviewed identity binding.")
+    await _require_legacy_review(session, settings)
     name = payload.get(settings.oidc_name_claim) or payload.get("preferred_username")
     user = User(id=user_id, email=email, display_name=name if isinstance(name, str) else None)
     session.add(user)
@@ -292,7 +318,7 @@ async def get_current_user(
     settings = get_settings()
     if not settings.auth_enabled:
         if not settings.allow_insecure_dev_auth:
-            raise HTTPException(status_code=503, detail="Authentication is disabled without explicit development opt-in.")
+            raise HTTPException(status_code=503, detail="Authentication is disabled without explicit development opt-in. Set AUTH_ENABLED=true, or for local-only development set both AUTH_ENABLED=false and ALLOW_INSECURE_DEV_AUTH=true.")
         return AuthUser(id=DEFAULT_TEST_USER_ID, subject="local", credential_type="local")
 
     if credentials is None or not credentials.credentials:

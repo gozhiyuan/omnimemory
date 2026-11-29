@@ -213,3 +213,19 @@ def test_capture_only_key_cannot_modify_existing_memory(client, monkeypatch, met
         response = client.delete(f"/memory/items/{memory_id}?expected_revision=1")
     assert response.status_code == 403
     assert "Missing required scope" in response.json()["detail"]
+
+
+def test_owner_can_forget_text_even_when_capture_is_disabled(client, monkeypatch):
+    """Turning capture off must never remove the owner's ability to delete."""
+    memory_id = uuid4()
+    deleted = {}
+
+    async def fake_delete(session, user_id, target, *, expected_revision):
+        deleted["id"] = target
+        return SimpleNamespace(id=target, revision=expected_revision + 1)
+
+    monkeypatch.setattr(routes, "delete_text", fake_delete)
+    response = client.delete(f"/memory/items/{memory_id}?expected_revision=1")
+    assert response.status_code == 200
+    assert deleted["id"] == memory_id
+    assert response.json()["status"] == "deleted"

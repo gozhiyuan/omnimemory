@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     # Auth (OIDC)
     auth_enabled: bool = True
     allow_insecure_dev_auth: bool = False
+    # Set only after every pre-upgrade account is bound or deliberately retired.
+    oidc_legacy_review_complete: bool = False
     oidc_issuer_url: Optional[AnyUrl] = None
     oidc_audience: Optional[str] = None
     oidc_jwks_url: Optional[AnyUrl] = None

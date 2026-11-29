@@ -169,3 +169,38 @@ def test_oidc_verifier_requires_identity_and_expiration(monkeypatch, missing):
     token = jwt.encode(payload, secret, algorithm="HS256")
     with pytest.raises(jwt.InvalidTokenError):
         verifier.decode(token)
+
+
+@pytest.mark.asyncio
+async def test_new_identity_waits_while_legacy_accounts_are_unbound(monkeypatch):
+    """An upgrade must not silently fork an existing user into an empty account."""
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(
+        oidc_email_claim="email", oidc_name_claim="name", oidc_legacy_review_complete=False,
+    ))
+    legacy_user_id = uuid4()
+    # identity lookup -> none; legacy-unbound probe -> one legacy user id
+    session = IdentitySession(results=[FakeResult(), FakeResult(scalar=legacy_user_id)])
+    with pytest.raises(HTTPException) as exc:
+        await auth._ensure_oidc_user(session, oidc_payload(email_verified=False))
+    assert exc.value.status_code == 409
+    assert "bind_oidc_identity" in exc.value.detail
+    assert session.added == []
+
+
+@pytest.mark.asyncio
+async def test_operator_can_allow_new_identities_after_legacy_review(monkeypatch):
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(
+        oidc_email_claim="email", oidc_name_claim="name", oidc_legacy_review_complete=True,
+    ))
+    session = IdentitySession(results=[FakeResult()])
+    user = await auth._ensure_oidc_user(session, oidc_payload(email_verified=False))
+    assert any(isinstance(item, UserIdentity) for item in session.added)
+    assert user.email is None
+
+
+@pytest.mark.asyncio
+async def test_disabled_auth_error_names_the_required_settings(monkeypatch):
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace(auth_enabled=False, allow_insecure_dev_auth=False))
+    with pytest.raises(HTTPException) as exc:
+        await auth.get_current_user(credentials=None, session=FakeSession())
+    assert "ALLOW_INSECURE_DEV_AUTH" in exc.value.detail

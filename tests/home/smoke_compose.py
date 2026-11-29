@@ -185,7 +185,7 @@ def ingest(project: Project, owner: str, filename: str, payload: bytes, external
     project.request("PUT", project.signed_path(signed["urls"]["1"]), data=payload)
     upload = project.api("POST", f"{session_path}/complete", owner, data={"parts": []})
     options = {
-        "storage_key": upload["key"], "item_type": "audio", "content_type": "audio/wav",
+        "storage_key": upload["storage_key"], "item_type": "audio", "content_type": "audio/wav",
         "original_filename": filename, "size_bytes": len(payload), "duration_sec": 1,
         "captured_at": datetime.now(UTC).isoformat(), "external_id": external_id,
     }

@@ -87,9 +87,9 @@ those photos manually. Below is a comparison based on research; please verify sp
 
 ## Recommended First Setup
 
-Use an **Apple Silicon Mac mini + Docker Desktop + Tailscale Serve + Gemini API + Claude Code + one private Notion test page**. Use local RustFS on the internal disk for a few test files, or mount an external SSD for the archive. Use one OIDC identity per person.
+Use an **Apple Silicon Mac mini + Docker Desktop + Tailscale Serve + Gemini API + local Codex + one private Notion test page**. Use local RustFS on the internal disk for a few test files, or mount an external SSD for the archive. Use one OIDC identity per person.
 
-Follow the [household test setup](docs/recipes/assistant-recipes.md#recommended-first-setup) for the exact order, then record your results in the [v0.2 validation checklist](docs/release/v0.2.0/VALIDATION.md). If you prefer local Markdown for your journal, use Obsidian as the text destination.
+Start with the [step-by-step Mac mini setup](docs/mac-mini-setup.md) and record your results in the [v0.2 validation checklist](docs/release/v0.2.0/VALIDATION.md). The [assistant recipes](docs/recipes/assistant-recipes.md#recommended-first-setup) also cover Claude Code and Obsidian.
 
 ## Developer Quick Start
 

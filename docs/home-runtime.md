@@ -6,7 +6,7 @@ The primary v0.2.0 home deployment is Apple Silicon macOS with Docker Desktop an
 
 This profile runs the home stack separately from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel or migrate an existing media disk. Backups, verification and restore are covered in [backup-restore.md](backup-restore.md) and by `omni home backup|verify|restore`.
 
-For Gemini, Claude Code, and a single journal destination, follow the [recommended household test setup](recipes/assistant-recipes.md#recommended-first-setup).
+For a fresh Mac, follow the [step-by-step setup](mac-mini-setup.md) for Tailscale, Authentik, Gemini, local Codex, and Notion.
 
 ## Configure a new test instance
 

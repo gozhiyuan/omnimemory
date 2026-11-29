@@ -4,7 +4,10 @@ OmniMemory supplies source evidence. An assistant uses that evidence to draft or
 
 ## Recommended first setup
 
-Use **Mac mini + local RustFS + Tailscale Serve + Gemini API + Claude Code + Notion** for the first household test. The [architecture diagram](../../README.md#architecture) shows which component owns each part.
+For **Mac mini + Tailscale + Gemini + Codex + Notion**, follow the
+[step-by-step setup](../mac-mini-setup.md). The steps below show the
+Claude Code alternative. The [architecture diagram](../../README.md#architecture)
+shows which component owns each part.
 
 1. **Start the home stack.** Use an Apple Silicon Mac, Docker Desktop, and the [home setup guide](../home-runtime.md). Use the internal disk for a few synthetic files or configure the media SSD if it is ready. Use your existing OIDC provider, or set up Authentik separately with a public PKCE client. Give each person their own login. Test the web app on the phone over [private Tailscale HTTPS](../remote-access.md).
 2. **Verify Gemini processing.** Put a dedicated Gemini API key in `.env.home`. In `omnimemory.yaml`, use a Gemini model that your API project can call for each of photo, audio, and video analysis. A working project can start with the repository's configured models. New projects can have restricted access to Gemini 2.5 models. Check availability before importing personal media. If you use a replacement, verify the spend table and run the [synthetic evaluation](../ai-evaluation.md) before relying on estimated budgets. Keep the existing embedding profile if it works. Use the [index migration guide](../embedding-profiles.md) if you change it.

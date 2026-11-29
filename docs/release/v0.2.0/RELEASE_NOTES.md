@@ -2,7 +2,7 @@
 
 OmniMemory is the household memory layer. It ingests media and selected text, preserves their source evidence, and lets the browser and authorized assistants retrieve memories. The assistant composes journal entries and writes to the chosen text app through its own connection.
 
-[Architecture diagram](../../../README.md#architecture) · [Recommended test setup](../../recipes/assistant-recipes.md#recommended-first-setup)
+[Architecture diagram](../../../README.md#architecture) · [Step-by-step Mac mini setup](../../mac-mini-setup.md)
 
 ## Home deployment
 
@@ -18,10 +18,11 @@ path. The [real Mac and phone checks](VALIDATION.md) are still pending.
 Cloudflare Tunnel and Access, R2 or other external S3 storage, and
 Cloudflare Workers hosting are outside the v0.2.0 deployment scope.
 
-[Home setup guide](../../home-runtime.md)
+[Home runtime reference](../../home-runtime.md)
 
-The first assistant test uses Claude Code with an OmniMemory API key and a
-private Notion test page. Obsidian is the local Markdown alternative. Hosted
+The setup walkthrough uses local Codex with an OmniMemory API key and a
+private Notion test page. The [assistant recipes](../../recipes/assistant-recipes.md)
+also cover Claude Code and Obsidian. Hosted
 ChatGPT access is a separate milestone. The home profile disables both
 OpenClaw API routes and automatic file sync. [Legacy compatibility](../../../legacy/README.md)
 

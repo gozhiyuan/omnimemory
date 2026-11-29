@@ -6,6 +6,10 @@ result for every row; a skipped row is not a pass.
 
 ## Before starting
 
+For a clean installation and synthetic test, start with the [step-by-step
+Mac mini setup](../../mac-mini-setup.md). If you are rehearsing an upgrade
+with existing data, run these checks on a copy:
+
 1. `python -m app.scripts.inventory > inventory-before.json` (REL-01)
 2. `omni home backup` and `omni home verify <path>` (REL-02)
 3. Restore that backup into a scratch environment (`omni home restore`) and
@@ -15,7 +19,7 @@ result for every row; a skipped row is not a pass.
 
 | AC | Check | Result |
 |---|---|---|
-| AC-01 | Clean Mac install using the [home setup guide](../../home-runtime.md); sign in, upload, and search | |
+| AC-01 | Clean Mac install using the [step-by-step Mac mini setup](../../mac-mini-setup.md), followed by sign-in, upload, and search | |
 | AC-02/03 | Two spouses on two phones: uploads, search, MCP, export never show the other's private records | |
 | AC-04 | Share a photo, see it on the other phone; stop sharing; it disappears from timeline, search, and download | |
 | AC-05 | iPhone HEIC, Live Photo, MOV, Voice Memo M4A: upload, times, playback, analysis | |

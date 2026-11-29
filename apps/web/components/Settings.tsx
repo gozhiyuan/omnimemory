@@ -15,6 +15,7 @@ import {
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { AiBudgetCard } from './AiBudgetCard';
+import { PeopleCard } from './PeopleCard';
 import { useI18n } from '../i18n/useI18n';
 import {
   DefaultView,
@@ -534,6 +535,7 @@ export const Settings: React.FC = () => {
 
       <div className="grid gap-6 xl:grid-cols-2">
         <AiBudgetCard />
+        <PeopleCard />
         <SectionCard
           title={t('Profile')}
           description={t('Update how your memories are labeled and organized.')}

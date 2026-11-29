@@ -19,6 +19,7 @@ import {
 } from '../types';
 import { PageMotion } from './PageMotion';
 import { useSettings } from '../contexts/SettingsContext';
+import { ContextCard, EventTimeEditor } from './ItemCorrections';
 import { translateFromStorage } from '../i18n/core';
 import { useI18n } from '../i18n/useI18n';
 import {
@@ -272,6 +273,9 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TimelineItemDetail | null>(null);
+  // Bumped after a correction to refetch the open item without a loading flash.
+  const [detailReload, setDetailReload] = useState(0);
+  const shownDetailId = useRef<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [episodeDetail, setEpisodeDetail] = useState<TimelineEpisodeDetail | null>(null);
@@ -1365,12 +1369,14 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
       return;
     }
     let mounted = true;
-    setDetailLoading(true);
+    // A reload of the item already on screen (after a correction) keeps it visible.
+    if (shownDetailId.current !== selectedItemId) setDetailLoading(true);
     setDetailError(null);
     const load = async () => {
       try {
         const data = await apiGet<TimelineItemDetail>(`/timeline/items/${selectedItemId}`);
         if (mounted) {
+          shownDetailId.current = data.id;
           setDetail(data);
         }
       } catch (err) {
@@ -1387,7 +1393,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
     return () => {
       mounted = false;
     };
-  }, [selectedItemId]);
+  }, [selectedItemId, detailReload]);
 
   useEffect(() => {
     if (!selectedEpisodeId) {
@@ -2632,7 +2638,15 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                           <div>
                             <h3 className="text-lg font-semibold text-slate-900">{buildLabel(detail)}</h3>
                             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                              <span>{formatDate(detail.captured_at, locale, timeZone)}</span>
+                              <EventTimeEditor
+                                itemId={detail.id}
+                                capturedAt={detail.captured_at}
+                                source={detail.event_time_source}
+                                canEdit={Boolean(detail.can_edit)}
+                                timeZone={timeZone}
+                                display={formatDate(detail.captured_at, locale, timeZone)}
+                                onSaved={() => setDetailReload((n) => n + 1)}
+                              />
                               <span className="rounded-full bg-slate-900 px-2 py-0.5 text-white">
                                 {itemTypeLabels[detail.item_type] ?? detail.item_type}
                               </span>
@@ -2681,6 +2695,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                                 );
                               })()}
                             <ShareButton resourceType="source_item" resourceId={detail.id} />
+                            {detail.can_edit !== false && (
                             <button
                               type="button"
                               onClick={() => handleDelete(detail.id)}
@@ -2689,6 +2704,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                             >
                               {deletingId === detail.id ? t('Deleting...') : t('Delete')}
                             </button>
+                            )}
                           </div>
                         </div>
 
@@ -2737,25 +2753,13 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                                 const chunkValue = versions?.chunk_index;
                                 const chunkIndex = typeof chunkValue === 'number' ? chunkValue + 1 : null;
                                 return (
-                                  <div key={`${context.context_type}-${index}`} className="rounded-2xl border border-slate-100 bg-white p-4">
-                                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-400">
-                                      <span>{formatContextType(context.context_type)}</span>
-                                      {chunkIndex ? (
-                                        <span>{t('Chunk {index}', { index: chunkIndex })}</span>
-                                      ) : null}
-                                    </div>
-                                    <p className="mt-2 text-sm font-semibold text-slate-900">{context.title}</p>
-                                    <p className="mt-1 text-xs text-slate-600">{context.summary}</p>
-                                    {context.keywords.length > 0 && (
-                                      <div className="mt-3 flex flex-wrap gap-1">
-                                        {context.keywords.map((keyword) => (
-                                          <span key={keyword} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500">
-                                            {keyword}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
+                                  <ContextCard
+                                    key={context.id ?? `${context.context_type}-${index}`}
+                                    context={context}
+                                    label={formatContextType(context.context_type)}
+                                    chunkLabel={chunkIndex ? t('Chunk {index}', { index: chunkIndex }) : null}
+                                    onSaved={() => setDetailReload((n) => n + 1)}
+                                  />
                                 );
                               })}
                             </div>

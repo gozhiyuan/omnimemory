@@ -11,11 +11,14 @@ export type AiBudget = {
   by_step: AiBudgetStep[];
 };
 
-export const getAiBudget = () => apiGet<AiBudget>('/settings/ai-budget');
+// A server older than the per-step breakdown sends no by_step; show an empty table, not a crash.
+const withSteps = (budget: AiBudget): AiBudget => ({ ...budget, by_step: budget.by_step ?? [] });
+
+export const getAiBudget = () => apiGet<AiBudget>('/settings/ai-budget').then(withSteps);
 
 /** Set this person's monthly limit in USD; null removes it. */
 export const setAiBudget = (budgetUsd: number | null) =>
-  apiPut<AiBudget>('/settings/ai-budget', { budget_usd: budgetUsd });
+  apiPut<AiBudget>('/settings/ai-budget', { budget_usd: budgetUsd }).then(withSteps);
 
 /** Share of the limit used, 0-100; null when there is no limit. */
 export const budgetPercent = (budget: AiBudget) =>

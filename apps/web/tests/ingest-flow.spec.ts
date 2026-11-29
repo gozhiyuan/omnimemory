@@ -106,3 +106,45 @@ test('a dropped connection mid-upload still produces exactly one timeline item',
   await page.waitForTimeout(3000);
   expect(await matching()).toBe(1);
 });
+
+test('a time the owner fixed in the browser survives reprocessing', async ({ page }) => {
+  // Real API, worker and database: fix the time in the item panel, reprocess, and the fix holds.
+  const stamp = String(Date.now());
+  const name = `correct-check-${stamp}.png`;
+  // Unique bytes per run (identical content is deduplicated); bytes after IEND are ignored by decoders.
+  const buffer = Buffer.concat([imageBuffer, Buffer.from(name)]);
+  await page.goto('/?view=upload');
+  await page.locator('input[type="file"]').setInputFiles({ name, mimeType: 'image/png', buffer });
+  await page.getByRole('button', { name: 'Start Processing' }).click();
+  await expect(page.getByText('Batch uploaded & queued for processing!')).toBeVisible({ timeout: 120_000 });
+
+  const findItem = async () => {
+    const response = await page.request.get(`${apiBaseUrl}/timeline/items?limit=200`);
+    return (await response.json()).items.find((item: any) => item.original_filename === name);
+  };
+  await expect.poll(async () => (await findItem())?.processing_status, { timeout: 120_000 }).toBe('completed');
+  const item = await findItem();
+
+  await page.goto('/?view=timeline');
+  await page.getByRole('button', { name: 'Day', exact: true }).click();
+  // Cards label the file as "correct check <stamp>"; the stamp is unique to this run.
+  await page.getByRole('button', { name: new RegExp(stamp) }).first().click();
+  await page.getByRole('button', { name: 'Fix time' }).click();
+  await page.getByLabel('When it happened').fill('2026-11-20T08:15');
+  const patch = page.waitForResponse((r) => r.url().endsWith(`/timeline/items/${item.id}`) && r.request().method() === 'PATCH');
+  await page.getByRole('button', { name: 'Save time' }).click();
+  expect((await patch).status()).toBe(200);
+  await expect(page.getByText('Corrected by you')).toBeVisible();
+  const corrected = await (await page.request.get(`${apiBaseUrl}/timeline/items/${item.id}`)).json();
+  expect(corrected.event_time_source).toBe('manual');
+
+  const job = await (await page.request.post(`${apiBaseUrl}/timeline/items/${item.id}/reprocess`)).json();
+  await expect.poll(async () => {
+    const jobs = (await (await page.request.get(`${apiBaseUrl}/memory/jobs?limit=100`)).json()).jobs;
+    return jobs.find((j: any) => j.job_id === job.job_id)?.status;
+  }, { timeout: 120_000 }).toBe('succeeded');
+
+  const after = await (await page.request.get(`${apiBaseUrl}/timeline/items/${item.id}`)).json();
+  expect(after.event_time_source).toBe('manual');
+  expect(new Date(after.captured_at).getTime()).toBe(new Date(corrected.captured_at).getTime());
+});

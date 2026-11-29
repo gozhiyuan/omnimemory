@@ -102,9 +102,12 @@ based on it. Each PR records its own tests; real-device rows are tracked in
 
 The next integration includes the resumable browser upload client (#42),
 AI budget UI (#44), startup fixes (#45), Gemini evaluation harness (#46),
-and synthetic assistant workflow verification (#47). The household beta
-still needs the paid Gemini evaluation, corrections and people UI work,
-and the hardware and account checks in [VALIDATION.md](VALIDATION.md).
+and synthetic assistant workflow verification (#47). The owner can now
+correct an item's time and descriptions and keep a list of people and their
+other names from the web app (COR-01, MEM-02 UI); a real-backend browser test
+shows a time fixed in the browser survives reprocessing. The household beta
+still needs the paid Gemini evaluation and the hardware and account checks in
+[VALIDATION.md](VALIDATION.md).
 
 Moved to v0.2.1 ([D-24](DECISIONS.md)): VOICE-01 narration linking, MEM-01
 event-to-media evidence links beyond `source_item_ids`, and MEM-03 sourced

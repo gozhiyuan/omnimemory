@@ -80,6 +80,7 @@ class TimelineDay(BaseModel):
 
 
 class TimelineContext(BaseModel):
+    id: Optional[UUID] = None
     context_type: str
     title: str
     summary: str
@@ -87,6 +88,10 @@ class TimelineContext(BaseModel):
     entities: list
     location: dict
     processor_versions: dict
+    # The owner corrected this description; reprocessing keeps it.
+    edited: bool = False
+    # The viewer may correct it (owners only; shared items are read-only).
+    editable: bool = False
 
 
 class TranscriptSegment(BaseModel):
@@ -112,6 +117,8 @@ class TimelineItemDetail(BaseModel):
     contexts: list[TimelineContext]
     transcript_text: Optional[str] = None
     transcript_segments: list[TranscriptSegment] = []
+    can_edit: bool = False
+    event_time_source: Optional[str] = None
 
 
 class TimelineEpisode(BaseModel):
@@ -1444,6 +1451,7 @@ async def get_timeline_item_detail(
     context_records.sort(key=context_sort_key)
     contexts = [
         TimelineContext(
+            id=context.id,
             context_type=context.context_type,
             title=context.title,
             summary=context.summary,
@@ -1451,6 +1459,8 @@ async def get_timeline_item_detail(
             entities=context.entities or [],
             location=context.location or {},
             processor_versions=context.processor_versions or {},
+            edited=bool((context.processor_versions or {}).get("edited_by_user")),
+            editable=context.user_id == user_id,
         )
         for context in context_records
     ]
@@ -1508,6 +1518,8 @@ async def get_timeline_item_detail(
         contexts=contexts,
         transcript_text=transcript_text,
         transcript_segments=transcript_segments,
+        can_edit=item.user_id == user_id,
+        event_time_source=item.event_time_source,
     )
 
 

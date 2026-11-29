@@ -1,0 +1,17 @@
+{
+  "notes": "Each expectation is a list of alternatives; it is met when any alternative appears (case-insensitive) in the model's output.",
+  "fixtures": [
+    {"file": "photo_market_en.jpg", "kind": "photo", "content_type": "image/jpeg", "language": "en",
+     "expect": [["market"], ["apple"], ["$3", "3 dollars", "3 per", "3/lb", "3 / lb"]]},
+    {"file": "photo_birthday_zh.jpg", "kind": "photo", "content_type": "image/jpeg", "language": "zh",
+     "expect": [["生日", "birthday"], ["米娅", "mia"], ["6岁", "6 岁", "六岁", "6 years", "sixth", "6th"]]},
+    {"file": "photo_receipt.jpg", "kind": "photo", "content_type": "image/jpeg", "language": "en",
+     "expect": [["coffee"], ["bagel"], ["7.75"], ["corner cafe", "corner café"]]},
+    {"file": "video_picnic.mp4", "kind": "video", "content_type": "video/mp4", "language": "en",
+     "expect": [["picnic"], ["park"], ["mia"], ["kite"]]},
+    {"file": "audio_voice_memo_en.m4a", "kind": "audio", "content_type": "audio/mp4", "language": "en",
+     "expect": [["swim"], ["thursday"], ["4:30", "four thirty", "4.30", "16:30", "430"], ["mia"]]},
+    {"file": "audio_voice_memo_zh.m4a", "kind": "audio", "content_type": "audio/mp4", "language": "zh",
+     "expect": [["风筝", "kite"], ["公园", "park"], ["米娅", "mia"]]}
+  ]
+}

@@ -13,7 +13,7 @@ import select
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
@@ -122,7 +122,8 @@ class Project:
                 return self.api("GET", "/health/db") == {"status": "ok"} and (
                     self.api("GET", "/health/celery") == {"status": "pong"}
                 )
-            except (AssertionError, URLError):
+            # OSError covers URLError and connections a restarting gateway drops.
+            except (AssertionError, OSError):
                 return False
 
         wait_until(healthy, "database and worker behind the production gateway")
@@ -166,10 +167,14 @@ def wav_fixture(amplitude: int) -> bytes:
 
 
 def ingest(project: Project, owner: str, filename: str, payload: bytes, external_id: str):
-    upload = project.api("POST", "/storage/upload-url", owner,
-                         data={"filename": filename, "content_type": "audio/wav"})
-    signed = project.signed_path(upload["url"])
-    project.request("PUT", signed, data=payload, headers=upload["headers"])
+    upload = project.api("POST", "/storage/upload-sessions", owner, data={
+        "idempotency_key": external_id, "filename": filename,
+        "content_type": "audio/wav", "size_bytes": len(payload),
+    })
+    session_path = f"/storage/upload-sessions/{upload['session_id']}"
+    signed = project.api("POST", f"{session_path}/parts", owner, data={"part_numbers": [1]})
+    project.request("PUT", project.signed_path(signed["urls"]["1"]), data=payload)
+    upload = project.api("POST", f"{session_path}/complete", owner, data={"parts": []})
     options = {
         "storage_key": upload["key"], "item_type": "audio", "content_type": "audio/wav",
         "original_filename": filename, "size_bytes": len(payload), "duration_sec": 1,
@@ -236,7 +241,7 @@ def download(project: Project, token: str, key: str, expected: int = 200):
 
 def exercise(source: Project, target: Project, owner: str, member: str) -> None:
     source.run("config", "--quiet")
-    source.run("build", "api", "gateway")
+    source.run("build", "migrate", "gateway")
     source.run("up", "-d", "--wait", "--wait-timeout", "180")
     source.ready()
 
@@ -328,7 +333,8 @@ def exercise(source: Project, target: Project, owner: str, member: str) -> None:
 def _gateway_responds(project: Project, owner: str) -> bool:
     try:
         project.api("GET", "/households/me", owner)
-    except (AssertionError, URLError):
+    # OSError covers URLError and connections a restarting gateway drops.
+    except (AssertionError, OSError):
         return False
     return True
 

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..access import writable
 from ..auth import AuthUser, get_current_user, require_scope
-from ..changes import record_change
+from ..changes import lock_owner, record_change
 from ..capabilities import validate_media_input
 from ..config import get_settings
 from ..db.models import SourceItem, User
@@ -172,6 +172,9 @@ async def ingest_item(
     if validation_error:
         status_code, detail = validation_error
         raise HTTPException(status_code=status_code, detail=detail)
+    # Both tabs can submit after finishing the same multipart session. Serialize
+    # the ownership and replay checks with creation of the first source item.
+    await lock_owner(session, user_id)
     await require_owned_ingest(session, user_id, request.storage_key, request.user_id)
     duplicate = await _already_ingested(session, user_id, request.storage_key)
     if duplicate is not None:

@@ -62,5 +62,7 @@ jobs:
           python-version: '3.12'
       - name: Install synthetic identity fixture dependencies
         run: pip install 'PyJWT[crypto]~=2.9'
+      - name: Check the smoke test's readiness waits
+        run: python3 -m unittest tests.home.test_smoke_waits -v
       - name: Boot the production home stack and exercise recovery
         run: python3 -u tests/home/smoke_compose.py

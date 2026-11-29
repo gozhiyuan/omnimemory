@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { ApiError, apiPostQuiet as apiPost } from './api';
 
 // Resumable uploads through the API's multipart upload sessions.
@@ -46,24 +48,15 @@ const waitForOnline = () =>
     ? Promise.resolve()
     : new Promise<void>((resolve) => window.addEventListener('online', () => resolve(), { once: true }));
 
-const hex = (buffer: ArrayBuffer) =>
-  Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
-
-/**
- * A key that identifies this file across reloads: size, modification time and a
- * hash of its name, type and first and last 64 KiB. Matches ^[A-Za-z0-9][A-Za-z0-9._:-]*$.
- */
+/** Hash the entire file in bounded chunks so distinct files never share a session. */
 export const uploadKey = async (file: File): Promise<string> => {
-  const edge = 64 * 1024;
-  const head = await file.slice(0, edge).arrayBuffer();
-  const tail = await file.slice(Math.max(0, file.size - edge)).arrayBuffer();
-  const label = new TextEncoder().encode(`${file.name}\u0000${file.type}\u0000`);
-  const joined = new Uint8Array(label.byteLength + head.byteLength + tail.byteLength);
-  joined.set(label, 0);
-  joined.set(new Uint8Array(head), label.byteLength);
-  joined.set(new Uint8Array(tail), label.byteLength + head.byteLength);
-  const digest = hex(await crypto.subtle.digest('SHA-256', joined)).slice(0, 32);
-  return `web-${file.size}-${Math.trunc(file.lastModified)}-${digest}`;
+  const chunkSize = 4 * 1024 * 1024;
+  const hash = sha256.create();
+  hash.update(new TextEncoder().encode(JSON.stringify([file.name, file.type])));
+  for (let offset = 0; offset < file.size; offset += chunkSize) {
+    hash.update(new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer()));
+  }
+  return `web-${file.size}-${bytesToHex(hash.digest())}`;
 };
 
 const isNetworkError = (error: unknown) => error instanceof TypeError; // fetch rejects with TypeError
@@ -136,13 +129,8 @@ export const uploadResumable = async (
   };
   const onWait = (next: UploadPhase) => report(next);
 
-  let key = await uploadKey(file);
+  const key = await uploadKey(file);
   let session = await withRetry(() => createSession(key, file, contentType), onWait);
-  if (session.status !== 'active' && session.status !== 'completed') {
-    // An expired or cancelled session cannot be resumed; start a fresh one.
-    key = `${key.slice(0, 100)}-r${Date.now()}`;
-    session = await withRetry(() => createSession(key, file, contentType), onWait);
-  }
 
   if (session.status !== 'completed') {
     const done = new Set(session.uploaded_parts.map((part) => part.part_number));

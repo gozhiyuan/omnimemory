@@ -7,9 +7,9 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import generate_api_key, get_api_key_prefix, get_current_user_id, API_KEY_PREFIX
@@ -18,7 +18,8 @@ from ..db.models import ApiKey, UserSettings
 
 
 from ..access import owned
-from ..budgets import budget_status
+from ..auth import AuthUser, get_current_user, require_session_user
+from ..budgets import budget_status, month_breakdown, set_monthly_budget
 from ..db.models import ApiKey, SourceItem, UserSettings
 from ..db.session import get_session
 from ..recaps import resolve_week_window
@@ -91,7 +92,13 @@ async def update_user_settings(
 ) -> SettingsResponse:
     now = datetime.now(timezone.utc)
     table = UserSettings.__table__
-    settings_payload = payload.settings or {}
+    # Read the current AI settings in the upsert itself. A stale full-form save
+    # must never replace a budget written by the dedicated endpoint.
+    settings_payload = {key: value for key, value in payload.settings.items() if key != "ai"}
+    preserved_ai = case(
+        (table.c.settings.has_key("ai"), func.jsonb_build_object("ai", table.c.settings["ai"])),
+        else_=literal({}, type_=JSONB),
+    )
     stmt = insert(table).values(
         {
             table.c.user_id: user_id,
@@ -102,13 +109,13 @@ async def update_user_settings(
     stmt = stmt.on_conflict_do_update(
         index_elements=[table.c.user_id],
         set_={
-            table.c.settings: settings_payload,
+            table.c.settings: stmt.excluded.settings.op("||")(preserved_ai),
             table.c.updated_at: now,
         },
-    )
-    await session.execute(stmt)
+    ).returning(table.c.settings)
+    saved = (await session.execute(stmt)).scalar_one()
     await session.commit()
-    return SettingsResponse(settings=settings_payload, updated_at=now)
+    return SettingsResponse(settings=saved, updated_at=now)
 
 
 @router.post("/settings/weekly-recap", response_model=WeeklyRecapResponse)
@@ -336,19 +343,28 @@ async def list_audit_events(
     ])
 
 
+class AiBudgetStep(BaseModel):
+    step: str
+    model: str
+    events: int
+    cost_usd: float
+
+
 class AiBudgetResponse(BaseModel):
     month_start: datetime
     budget_usd: Optional[float]
     spent_usd: float
     paused: bool
     paused_items: int
+    by_step: list[AiBudgetStep] = []
 
 
-@router.get("/settings/ai-budget", response_model=AiBudgetResponse)
-async def get_ai_budget(
-    user_id: UUID = Depends(get_current_user_id),
-    session: AsyncSession = Depends(get_session),
-) -> AiBudgetResponse:
+class AiBudgetUpdate(BaseModel):
+    # null removes this person's budget (the server default, if any, applies).
+    budget_usd: Optional[float] = Field(..., ge=0, le=100_000)
+
+
+async def _ai_budget(session: AsyncSession, user_id: UUID) -> AiBudgetResponse:
     status = await budget_status(session, user_id)
     paused_items = (await session.execute(
         select(func.count()).select_from(SourceItem)
@@ -356,4 +372,24 @@ async def get_ai_budget(
     )).scalar_one()
     return AiBudgetResponse(month_start=status.month_start, budget_usd=status.budget_usd,
                             spent_usd=round(status.spent_usd, 6), paused=status.exceeded,
-                            paused_items=paused_items)
+                            paused_items=paused_items,
+                            by_step=await month_breakdown(session, user_id, status.month_start))
+
+
+@router.get("/settings/ai-budget", response_model=AiBudgetResponse)
+async def get_ai_budget(
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> AiBudgetResponse:
+    return await _ai_budget(session, user_id)
+
+
+@router.put("/settings/ai-budget", response_model=AiBudgetResponse)
+async def update_ai_budget(
+    payload: AiBudgetUpdate,
+    user: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> AiBudgetResponse:
+    require_session_user(user)
+    await set_monthly_budget(session, user.id, payload.budget_usd)
+    return await _ai_budget(session, user.id)

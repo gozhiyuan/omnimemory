@@ -111,6 +111,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("POST", "/devices/pair"): "device:manage",
     # Settings, credentials, and integrations need an interactive session.
     ("PUT", "/settings"): SESSION,
+    ("PUT", "/settings/ai-budget"): SESSION,
     ("POST", "/settings/api-keys"): SESSION,
     ("DELETE", "/settings/api-keys/{key_id}"): SESSION,
     ("PUT", "/api/openclaw/prompts/{name}"): SESSION,

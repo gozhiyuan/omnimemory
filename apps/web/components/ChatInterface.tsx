@@ -157,7 +157,7 @@ const dedupeSources = (sources: ChatSource[]) => {
 
 export const ChatInterface: React.FC = () => {
   const { settings } = useSettings();
-  const { t, locale } = useI18n();
+  const { t, tn, locale } = useI18n();
   const timeZone = settings.preferences.timezone;
   const buildWelcomeMessage = useCallback(
     (): ChatMessage => ({
@@ -992,9 +992,7 @@ export const ChatInterface: React.FC = () => {
                   {session.title || t('Untitled chat')}
                 </p>
                 <p className="text-[11px] text-slate-400 truncate">
-                  {formatDateLabel(session.last_message_at)} · {t('{count} messages', {
-                    count: session.message_count,
-                  })}
+                  {formatDateLabel(session.last_message_at)} · {tn('{count} message', '{count} messages', session.message_count)}
                 </p>
               </button>
             );

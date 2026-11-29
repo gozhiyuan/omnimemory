@@ -23,7 +23,10 @@ from .db.job_models import ACTIVE_STATUSES, ProcessingJob
 
 TASK_NAME = "pipeline.process_item"
 DISPATCH_TIMEOUT = timedelta(minutes=30)
-HEARTBEAT_TIMEOUT = timedelta(minutes=30)
+# A stage holds the job row lock for its whole duration and recovery skips
+# locked rows, so a long healthy model call is never retried on this timer.
+# It only bounds how long a crashed worker's job waits (plus the 30 s sweep).
+HEARTBEAT_TIMEOUT = timedelta(minutes=5)
 BASE_BACKOFF = timedelta(seconds=30)
 MAX_BACKOFF = timedelta(hours=1)
 

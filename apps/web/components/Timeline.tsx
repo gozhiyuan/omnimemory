@@ -258,7 +258,7 @@ interface TimelineProps {
 
 export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => {
   const { settings } = useSettings();
-  const { t, locale } = useI18n();
+  const { t, tn, locale } = useI18n();
   const timelinePrefs = settings.timeline;
   const timeZone = settings.preferences.timezone;
   const [days, setDays] = useState<TimelineDay[]>([]);
@@ -1623,9 +1623,9 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                     {t('{label} overview', { label: viewLabels[viewMode] })}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {t('{days} days, {memories} memories', {
-                      days: rangeDates.length,
-                      memories: rangeTotal,
+                    {t('{days}, {memories}', {
+                      days: tn('{count} day', '{count} days', rangeDates.length),
+                      memories: tn('{count} memory', '{count} memories', rangeTotal),
                     })}
                   </p>
                 </div>
@@ -1684,7 +1684,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                               <div className="flex items-center justify-between text-sm font-semibold">
                                 <span>
                                   {count > 0
-                                    ? t('{count} memories', { count })
+                                    ? tn('{count} memory', '{count} memories', count)
                                     : t('No memories')}
                                 </span>
                                 {hasHighlight && (
@@ -1816,7 +1816,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                               {monthLabel}
                             </span>
                             <span className={`text-xs font-semibold ${preview?.thumbnail ? 'text-white/80' : 'text-slate-500'}`}>
-                              {t('{count} memories', { count: total })}
+                              {tn('{count} memory', '{count} memories', total)}
                             </span>
                           </div>
                           <div className="mt-6">
@@ -1945,7 +1945,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900">{t('Daily timeline')}</h2>
                     <p className="text-xs text-slate-500">
-                      {t('{count} memories', { count: memoryCount })}
+                      {tn('{count} memory', '{count} memories', memoryCount)}
                       {dayTotal > 0 && dayItems.length < dayTotal
                         ? t(' · Showing {shown} of {total} items', {
                             shown: dayItems.length,
@@ -1958,12 +1958,12 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                     <div className="flex flex-wrap gap-1 text-[10px]">
                       {dayStats.photo > 0 && (
                         <span className="rounded-full bg-slate-900 px-2 py-0.5 text-white">
-                          {t('{count} photos', { count: dayStats.photo })}
+                          {tn('{count} photo', '{count} photos', dayStats.photo)}
                         </span>
                       )}
                       {dayStats.video > 0 && (
                         <span className="rounded-full bg-white px-2 py-0.5 text-slate-700">
-                          {t('{count} videos', { count: dayStats.video })}
+                          {tn('{count} video', '{count} videos', dayStats.video)}
                         </span>
                       )}
                       {dayStats.audio > 0 && (
@@ -2231,7 +2231,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                                   {label}
                                 </span>
                                 <span className={isActive ? 'text-white/70' : 'text-slate-400'}>
-                                  {t('{count} items', { count: episode.item_count })}
+                                  {tn('{count} item', '{count} items', episode.item_count)}
                                 </span>
                               </div>
                               <p className={`mt-1 text-sm font-semibold ${isActive ? 'text-white' : 'text-slate-900'}`}>
@@ -2422,7 +2422,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                                   {t('Episode')}
                                 </span>
                                 <span className="rounded-full bg-white px-2 py-0.5 text-slate-600">
-                                  {t('{count} items', { count: episodeDetail.source_item_ids.length })}
+                                  {tn('{count} item', '{count} items', episodeDetail.source_item_ids.length)}
                                 </span>
                               </div>
                             </div>

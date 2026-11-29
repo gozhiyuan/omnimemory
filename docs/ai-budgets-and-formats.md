@@ -2,8 +2,8 @@
 
 ## Monthly AI budget
 
-Set a personal limit with `PUT /settings` →
-`{"ai": {"monthly_budget_usd": 5}}`. `AI_MONTHLY_BUDGET_USD` sets the default
+Set a personal limit in Settings with `PUT /settings/ai-budget` and
+`{"budget_usd": 5}`. `AI_MONTHLY_BUDGET_USD` sets the default
 for everyone; leaving it unset means unlimited. Spend is the sum of recorded
 model costs (`ai_usage_events.cost_usd`) in the current UTC month.
 

@@ -27,6 +27,8 @@
 | D-21 | Granular new credentials separate ingest from mutation | `memory:write` alone cannot correct/delete/reprocess/manage devices; historical broad `write` remains an explicit compatibility exception |
 | D-22 | First text slice uses private SQL storage/search and text-only changes | `ready` does not imply embeddings or unified media/text retrieval; full-release integration remains open |
 | D-23 | Issued upload ownership is recorded | User-shaped key prefixes alone cannot authorize forged storage references |
+| D-24 | Voice-log linking and sourced media facts move to v0.2.1 (2026-11-29) | VOICE-01, MEM-01 and MEM-03 are no longer v0.2.0 gates. v0.2.0 answers one question: can two people reliably import, find, share and recover their memories. Text memories, person labels/aliases (MEM-02) and owner corrections of descriptions remain in v0.2.0 |
+| D-25 | First assistant integration uses a bearer-header MCP client (2026-11-29) | The journal workflow test uses Claude Code against the existing MCP server with a scoped key. Direct hosted ChatGPT access needs MCP OAuth and a reachable endpoint and is a separate milestone, not a v0.2.0 gate |
 
 ## Implementation choices that must remain explicit
 

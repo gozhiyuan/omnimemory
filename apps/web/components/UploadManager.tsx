@@ -23,7 +23,7 @@ import {
 export const UploadManager: React.FC = () => {
   const RECENT_PAGE_SIZE = 6;
   const { settings } = useSettings();
-  const { t, locale } = useI18n();
+  const { t, tn, locale } = useI18n();
   const timeZone = settings.preferences.timezone;
 
   const [dragActive, setDragActive] = useState(false);
@@ -511,7 +511,7 @@ export const UploadManager: React.FC = () => {
             <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm animate-fade-in">
               <div className="flex justify-between items-center mb-3">
                 <span className="text-sm font-medium text-slate-700">
-                  {t('{count} files selected', { count: files.length })}
+                  {tn('{count} file selected', '{count} files selected', files.length)}
                 </span>
                 <button 
                   onClick={clearFiles}

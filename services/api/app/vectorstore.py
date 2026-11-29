@@ -228,6 +228,7 @@ def upsert_context_embeddings(contexts: Iterable[Any]) -> None:
 def _build_filter(
     user_id: Optional[str],
     *,
+    shared_context_ids: Iterable[str] = (),
     is_episode: Optional[bool] = None,
     context_type: Optional[str] = None,
     start_time: Optional[datetime | str] = None,
@@ -251,9 +252,15 @@ def _build_filter(
         return None
 
     owner = vector_owner_filter(user_id)
-    must: list[qmodels.FieldCondition] = [
-        qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=owner))
-    ]
+    owner_condition = qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=owner))
+    shared = [str(value) for value in shared_context_ids]
+    # The tenant scope is always a mandatory clause: own points, or points the
+    # database says are shared with this viewer. It can never be omitted.
+    scope: Any = (
+        qmodels.Filter(should=[owner_condition, qmodels.HasIdCondition(has_id=shared)])
+        if shared else owner_condition
+    )
+    must: list[Any] = [scope]
     if is_episode is not None:
         must.append(qmodels.FieldCondition(key="is_episode", match=qmodels.MatchValue(value=is_episode)))
     if context_type:
@@ -285,8 +292,6 @@ def _build_filter(
             datetime_range_cls = getattr(qmodels, "DatetimeRange", None) or getattr(qmodels, "DateTimeRange", None)
             if datetime_range_cls and range_kwargs:
                 must.append(qmodels.FieldCondition(key="event_time_utc", range=datetime_range_cls(**range_kwargs)))
-    if not must:
-        return None
     return qmodels.Filter(must=must)
 
 
@@ -295,6 +300,7 @@ def search_contexts(
     limit: int = 5,
     user_id: Optional[str] = None,
     *,
+    shared_context_ids: Iterable[str] = (),
     is_episode: Optional[bool] = None,
     context_type: Optional[str] = None,
     start_time: Optional[datetime | str] = None,
@@ -313,6 +319,7 @@ def search_contexts(
         with_payload=True,
         query_filter=_build_filter(
             user_id,
+            shared_context_ids=shared_context_ids,
             is_episode=is_episode,
             context_type=context_type,
             start_time=start_time,

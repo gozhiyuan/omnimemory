@@ -125,3 +125,17 @@ def test_viewer_paths_use_the_shared_access_policy():
             if SHARED_FILTER.search(line):
                 offenders.append(f"{relative}:{number}")
     assert offenders == [], "Use access.readable()/writable() for shareable memory models"
+
+
+def test_vector_filter_always_scopes_to_owner_or_shared_ids():
+    owner = str(uuid4())
+    shared = [str(uuid4())]
+    for kwargs in ({}, {"shared_context_ids": shared}, {"shared_context_ids": shared, "is_episode": True}):
+        built = _build_filter(owner, **kwargs)
+        assert built is not None and built.must, kwargs
+        scope = built.must[0]
+        if kwargs.get("shared_context_ids"):
+            assert scope.should[0].match.value == owner
+            assert scope.should[1].has_id == shared
+        else:
+            assert scope.match.value == owner

@@ -617,6 +617,77 @@ def _extract_payload_entity_names(payload: dict[str, Any]) -> set[str]:
     return names
 
 
+MAX_SHARED_VECTOR_IDS = 2000
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+
+
+async def _shared_context_ids(session: AsyncSession, user_id: UUID) -> list[str]:
+    """Contexts other members shared with this viewer, decided by the access policy."""
+    rows = await session.execute(
+        select(ProcessedContext.id)
+        .where(readable(ProcessedContext, user_id), ProcessedContext.user_id != user_id)
+        .limit(MAX_SHARED_VECTOR_IDS)
+    )
+    return [str(value) for value in rows.scalars().all()]
+
+
+async def _visible_context_ids(session: AsyncSession, user_id: UUID, ids: list[str]) -> set[str]:
+    """Recheck candidates against the database: deleted or unshared contexts drop out."""
+    parsed = []
+    for value in ids:
+        try:
+            parsed.append(UUID(str(value)))
+        except (TypeError, ValueError):
+            continue
+    if not parsed:
+        return set()
+    rows = await session.execute(
+        select(ProcessedContext.id).where(ProcessedContext.id.in_(parsed), readable(ProcessedContext, user_id))
+    )
+    return {str(value) for value in rows.scalars().all()}
+
+
+def _context_candidate(context: ProcessedContext, *, score: float) -> dict[str, Any]:
+    event_time = ensure_tz_aware(context.event_time_utc) if context.event_time_utc else None
+    return {
+        "context_id": str(context.id),
+        "fts_score": score,
+        "payload": {
+            "title": context.title,
+            "summary": context.summary,
+            "event_time_utc": event_time.isoformat() if event_time else None,
+            "context_type": context.context_type,
+            "is_episode": bool(context.is_episode),
+            "entities": context.entities or [],
+        },
+    }
+
+
+def _cjk_terms(query: str) -> list[str]:
+    """CJK has no spaces, so the english text-search parser cannot split it."""
+    terms = [part for part in re.split(r"[\s,，。、！？!?;；:：]+", query) if part and _CJK.search(part)]
+    return terms[:5]
+
+
+async def _search_contexts_cjk(
+    session: AsyncSession, query: str, *, user_id: UUID, limit: int,
+    start_time: Optional[datetime] = None, end_time: Optional[datetime] = None,
+) -> list[dict[str, Any]]:
+    terms = _cjk_terms(query)
+    if not terms:
+        return []
+    text_column = func.coalesce(ProcessedContext.title, "") + literal(" ") + func.coalesce(ProcessedContext.summary, "")
+    stmt = select(ProcessedContext).where(readable(ProcessedContext, user_id))
+    for term in terms:
+        stmt = stmt.where(text_column.icontains(term, autoescape=True))
+    if start_time:
+        stmt = stmt.where(ProcessedContext.event_time_utc >= start_time)
+    if end_time:
+        stmt = stmt.where(ProcessedContext.event_time_utc < end_time)
+    rows = await session.execute(stmt.order_by(ProcessedContext.event_time_utc.desc()).limit(limit))
+    return [_context_candidate(context, score=1.0) for context in rows.scalars().all()]
+
+
 async def _search_contexts_fts(
     session: AsyncSession,
     query: str,
@@ -823,10 +894,12 @@ async def retrieve_context_hits(
     candidate_limit = max(top_k * 4, 40)
     if recency_intent:
         candidate_limit = max(candidate_limit, top_k * 8, 80)
+    shared_ids = await _shared_context_ids(session, user_id) if session is not None else []
     vector_candidates = search_contexts(
         query,
         limit=candidate_limit,
         user_id=str(user_id),
+        shared_context_ids=shared_ids,
         start_time=start_time,
         end_time=end_time,
     )
@@ -846,13 +919,24 @@ async def retrieve_context_hits(
             logger.warning("FTS search failed: %s", exc)
             fts_candidates = []
 
-    if fts_candidates:
-        candidates = _rrf_fuse_candidates(
-            [vector_candidates, fts_candidates],
-            k=settings.rag_rrf_k,
-        )
-    else:
-        candidates = _rrf_fuse_candidates([vector_candidates], k=settings.rag_rrf_k)
+    cjk_candidates: list[dict[str, Any]] = []
+    if session is not None and _cjk_terms(query):
+        try:
+            cjk_candidates = await _search_contexts_cjk(
+                session, query, user_id=user_id, limit=max(settings.rag_fts_limit, top_k * 3),
+                start_time=start_time, end_time=end_time,
+            )
+        except Exception as exc:
+            logger.warning("CJK substring search failed: %s", exc)
+
+    ranked_lists = [candidates for candidates in (vector_candidates, fts_candidates, cjk_candidates) if candidates]
+    candidates = _rrf_fuse_candidates(ranked_lists or [[]], k=settings.rag_rrf_k)
+
+    # Vector payloads are copies: keep only contexts the database still lets
+    # this viewer read (catches deletions, revoked grants, and stale points).
+    if session is not None and candidates:
+        visible = await _visible_context_ids(session, user_id, [c.get("context_id") for c in candidates])
+        candidates = [c for c in candidates if str(c.get("context_id")) in visible]
 
     # Apply date filter as hard constraint
     filtered: list[dict[str, Any]] = []

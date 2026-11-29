@@ -10,6 +10,7 @@ on:
       - apps/web/**
       - orchestration/home/**
       - scripts/home_*.py
+      - services/api/**
       - tests/home/**
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - apps/web/**
       - orchestration/home/**
       - scripts/home_*.py
+      - services/api/**
       - tests/home/**
 
 permissions:

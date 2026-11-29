@@ -485,7 +485,7 @@ def _is_web_image(item: SourceItem) -> bool:
 
 def _visible_storage_key(item: SourceItem, viewer_id: UUID, key: str) -> str:
     """Keep legacy external URLs and their credentials with the source owner."""
-    if item.user_id != viewer_id and key.startswith(("http://", "https://")):
+    if key.lower().startswith(("http://", "https://")) and item.user_id != viewer_id:
         return ""
     return key
 
@@ -495,8 +495,8 @@ async def _legacy_google_tokens(
 ) -> dict[UUID, str]:
     connection_ids = {
         item.connection_id for item in items
-        if item.user_id == viewer_id and item.connection_id
-        and item.storage_key.startswith(("http://", "https://"))
+        if item.storage_key.startswith(("http://", "https://"))
+        and item.user_id == viewer_id and item.connection_id
     }
     if not connection_ids:
         return {}

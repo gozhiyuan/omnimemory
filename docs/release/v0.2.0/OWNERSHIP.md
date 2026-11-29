@@ -16,7 +16,7 @@ Paths above omit the common `services/api/` prefix where appropriate. A branch n
 ## Shared ownership rules
 
 - Root is the single editor/integrator for shared auth/config/model registration/router/CI/lockfile surfaces. Other workers request changes with the proposed interface and consumer.
-- Migration numbers are reserved: 014 identity, 015 selective text memory, 016 upload ownership ledger, 017 device owner binding. Do not renumber another worker's migration independently.
+- Migration numbers are reserved: 014 identity, 015 selective text memory, 016 upload ownership ledger, 017 device owner binding, 018 unified memory change log, 019 households/memberships/grants, 020 processing jobs/outbox, 021 resumable upload sessions, 022 import tombstones, 023 audit events. Do not renumber another worker's migration independently.
 - Workers use separate worktrees and only commit their owned changes. Preserve existing user edits and other worktrees.
 - Root integrates one consistent commit route, records dependency SHAs, and creates coherent capability PRs. Workers do not push the shared integration branch or merge main.
 - Non-authors review permission, deletion, migration, and persistence behavior before completion claims.
@@ -35,7 +35,7 @@ Only the coordinator controls real model-call budgets, remote PR submission, and
 |---|---|---|
 | [#15](https://github.com/gozhiyuan/omnimemory/pull/15) | English release plan/handoff | Independent documentation PR; coordinator updates final evidence |
 | [#16](https://github.com/gozhiyuan/omnimemory/pull/16) | Identity/scopes/object authorization/security foundation | Foundation to merge before dependent runtime/capture PRs; CI green at the recorded head |
-| [#17](https://github.com/gozhiyuan/omnimemory/pull/17) | Home runtime | Based on #16; gateway/container CI still pending at this checkpoint |
-| Capture PR | Text memory/MCP/web | Submission pending at this checkpoint; based on #16 |
+| [#17](https://github.com/gozhiyuan/omnimemory/pull/17) | Home runtime | Merged into `develop` with gateway/container CI green |
+| [#18](https://github.com/gozhiyuan/omnimemory/pull/18) | Text memory/MCP/web | Merged into `develop` |
 
 Review may proceed concurrently. Merge #16 before the runtime and capture PRs; rebase/update dependent bases as appropriate after it lands. #15 can merge independently. No merge is performed merely by recording this order.

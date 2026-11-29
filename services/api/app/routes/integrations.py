@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
@@ -12,10 +11,10 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from secrets import token_urlsafe
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import oauth_states
 from ..auth import get_current_user_id
 from ..config import get_settings
 from ..db.models import DataConnection
@@ -33,34 +32,6 @@ from ..tasks.google_photos import sync_google_photos_media
 
 router = APIRouter()
 settings = get_settings()
-
-
-@dataclass
-class StateEntry:
-    created_at: datetime
-    user_id: UUID
-
-
-class OAuthStateStore:
-    def __init__(self, ttl_seconds: int = 900) -> None:
-        self._ttl = timedelta(seconds=ttl_seconds)
-        self._states: dict[str, StateEntry] = {}
-
-    def create_state(self, user_id: UUID) -> str:
-        state = token_urlsafe(32)
-        self._states[state] = StateEntry(created_at=datetime.now(timezone.utc), user_id=user_id)
-        return state
-
-    def consume_state(self, state: str) -> Optional[UUID]:
-        entry = self._states.pop(state, None)
-        if not entry:
-            return None
-        if datetime.now(timezone.utc) - entry.created_at > self._ttl:
-            return None
-        return entry.user_id
-
-
-state_store = OAuthStateStore()
 
 
 class AuthUrlResponse(BaseModel):
@@ -122,9 +93,10 @@ def _ensure_google_photos_config() -> None:
 @router.get("/integrations/google/photos/auth-url", response_model=AuthUrlResponse)
 async def get_google_photos_auth_url(
     user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
 ) -> AuthUrlResponse:
     _ensure_google_photos_config()
-    state = state_store.create_state(user_id)
+    state, challenge = await oauth_states.create(session, user_id, "google_photos")
     params = {
         "client_id": settings.google_photos_client_id,
         "redirect_uri": settings.google_photos_redirect_uri,
@@ -134,6 +106,8 @@ async def get_google_photos_auth_url(
         "include_granted_scopes": "true",
         "scope": " ".join(settings.google_photos_scopes),
         "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
     }
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
     return AuthUrlResponse(auth_url=auth_url, state=state)
@@ -170,12 +144,13 @@ async def google_photos_callback(
     if not code or not state:
         destination = _build_web_redirect("error", "missing_code_or_state")
         return RedirectResponse(destination)
-    resolved_user_id = state_store.consume_state(state)
-    if not resolved_user_id:
+    consumed = await oauth_states.consume(session, state, "google_photos")
+    if consumed is None:
         destination = _build_web_redirect("error", "invalid_state")
         return RedirectResponse(destination)
+    resolved_user_id = consumed.user_id
 
-    token_data = await _exchange_google_photos_code(code)
+    token_data = await _exchange_google_photos_code(code, consumed.code_verifier)
     access_token = token_data.get("access_token")
     if not access_token:
         destination = _build_web_redirect("error", "token_exchange_failed")
@@ -191,10 +166,11 @@ async def google_photos_callback(
     return RedirectResponse(destination)
 
 
-async def _exchange_google_photos_code(code: str) -> dict:
+async def _exchange_google_photos_code(code: str, code_verifier: str) -> dict:
     token_endpoint = "https://oauth2.googleapis.com/token"
     payload = {
         "code": code,
+        "code_verifier": code_verifier,
         "client_id": settings.google_photos_client_id,
         "client_secret": settings.google_photos_client_secret,
         "redirect_uri": settings.google_photos_redirect_uri,

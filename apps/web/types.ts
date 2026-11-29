@@ -342,7 +342,7 @@ export interface GooglePhotosSyncResponse {
   status: string;
 }
 
-export type View = 'dashboard' | 'timeline' | 'chat' | 'upload' | 'memories' | 'settings';
+export type View = 'dashboard' | 'timeline' | 'chat' | 'upload' | 'memories' | 'family' | 'processing' | 'settings';
 
 export interface NavItem {
   id: View;

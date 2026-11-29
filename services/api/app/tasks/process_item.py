@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..celery_app import celery_app
 from ..db.models import ProcessedContext, SourceItem
+from .. import jobs
+from ..changes import record_change
 from ..db.session import isolated_session
 from ..integrations.openclaw_sync import get_openclaw_sync
 from ..pipeline import run_pipeline
@@ -59,13 +61,23 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         item_id = UUID(str(payload["item_id"]))
     except (KeyError, ValueError) as exc:  # pragma: no cover - validation guard
         raise ValueError("process_item payload missing valid item_id") from exc
+    job_id = UUID(str(payload["job_id"])) if payload.get("job_id") else None
 
-    logger.info("Processing item {}", item_id)
+    logger.info("Processing item {} job {}", item_id, job_id)
 
     # Use an isolated engine per task to avoid asyncpg cross-loop/concurrency issues.
     async with isolated_session() as session:
+        job = await jobs.start_job(session, job_id) if job_id is not None else None
+        if job_id is not None and job is None:
+            # Already finished or claimed by another worker: a duplicate delivery.
+            return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
+
+        attempt = job.attempts if job is not None else 0
         item = await session.get(SourceItem, item_id)
         if item is None:
+            if job_id is not None:
+                await session.rollback()
+                return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
             raise ValueError(f"source item {item_id} not found")
 
         if payload.get("content_type") and not item.content_type:
@@ -79,22 +91,55 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
         item.processing_status = "processing"
         item.processing_error = None
-        await session.flush()
+
+        async def on_step_start() -> None:
+            if job_id is not None:
+                await jobs.require_lease(session, job_id, attempt)
+
+        async def on_step_done(step_name: str) -> None:
+            if job_id is not None:
+                await jobs.checkpoint(session, job_id, attempt, step_name)
 
         try:
-            await run_pipeline(session, item, payload)
+            await on_step_start()
+            await session.flush()
+            artifacts = await run_pipeline(
+                session, item, payload, on_step_done=on_step_done, on_step_start=on_step_start,
+            )
+            await on_step_start()
             await _sync_openclaw_contexts_for_item(session, item)
-            item.processing_status = "completed"
+            paused = bool(artifacts.get("budget_paused")) if artifacts is not None else False
+            item.processing_status = "paused" if paused else "completed"
+            item.processing_error = "Monthly AI budget reached; analysis resumes when budget allows" if paused else None
             item.processed_at = datetime.utcnow()
-            await session.commit()
+            await record_change(session, item.user_id, "source_item", item.id, "processed")
+            if job_id is None:
+                await session.commit()
+            else:
+                await jobs.finish_job(session, job_id, attempt)
+        except jobs.LostJobLease:
+            await session.rollback()
+            return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
         except Exception as exc:
             await session.rollback()
-            item.processing_status = "failed"
-            item.processing_error = str(exc)
-            session.add(item)
-            await session.commit()
+            try:
+                await on_step_start()
+                item = await session.get(SourceItem, item_id)
+                if item is None:
+                    return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
+                item.processing_status = "failed"
+                item.processing_error = str(exc)
+                if job_id is None:
+                    await session.commit()
+                else:
+                    await jobs.finish_job(session, job_id, attempt, error=str(exc) or exc.__class__.__name__)
+            except jobs.LostJobLease:
+                await session.rollback()
+                return {"status": "skipped", "item_id": str(item_id), "job_id": str(job_id)}
             logger.exception("Processing failed for item {}", item_id)
-            raise
+            if job_id is None:
+                raise
+            return {"status": "failed", "item_id": str(item_id), "job_id": str(job_id)}
 
     return {
         "status": "completed",

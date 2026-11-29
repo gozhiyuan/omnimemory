@@ -9,16 +9,20 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import writable
 from ..auth import AuthUser, get_current_user, require_scope
+from ..changes import record_change
+from ..capabilities import validate_media_input
 from ..config import get_settings
 from ..db.models import SourceItem, User
 from ..db.session import get_session
+from ..db.job_models import ProcessingJob
 from ..db.storage_models import UploadObject
 from ..storage_access import require_owned_ingest
-from ..tasks.process_item import process_item
+from ..jobs import dispatch_jobs, enqueue_item_job
 
 router = APIRouter()
 
@@ -88,6 +92,10 @@ class BatchIngestResponse(BaseModel):
 
 
 def _validate_ingest_request(request: IngestRequest, settings) -> Optional[tuple[int, str]]:
+    try:
+        validate_media_input(request.item_type.value, request.content_type)
+    except HTTPException as exc:
+        return exc.status_code, exc.detail
     if request.size_bytes is not None and request.size_bytes > settings.media_max_bytes:
         return 413, f"File exceeds max size of {settings.media_max_bytes} bytes"
     if request.duration_sec is not None:
@@ -135,6 +143,20 @@ def _build_payload(request: IngestRequest, item_id: UUID, user_id: UUID) -> dict
     return payload
 
 
+async def _already_ingested(session: AsyncSession, user_id: UUID, storage_key: str) -> tuple[str, str] | None:
+    """A retried ingest of the same object returns the original item, not a copy."""
+    existing = (await session.execute(
+        select(SourceItem.id).where(writable(SourceItem, user_id), SourceItem.storage_key == storage_key).limit(1)
+    )).scalar_one_or_none()
+    if not isinstance(existing, UUID):
+        return None
+    job_id = (await session.execute(
+        select(ProcessingJob.id).where(ProcessingJob.source_item_id == existing)
+        .order_by(ProcessingJob.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    return str(existing), str(job_id) if job_id else ""
+
+
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest_item(
     request: IngestRequest,
@@ -151,6 +173,9 @@ async def ingest_item(
         status_code, detail = validation_error
         raise HTTPException(status_code=status_code, detail=detail)
     await require_owned_ingest(session, user_id, request.storage_key, request.user_id)
+    duplicate = await _already_ingested(session, user_id, request.storage_key)
+    if duplicate is not None:
+        return IngestResponse(item_id=duplicate[0], task_id=duplicate[1], status="duplicate")
 
     user = await session.get(User, user_id)
     if user is None:
@@ -182,13 +207,15 @@ async def ingest_item(
         UploadObject.storage_key == request.storage_key,
         UploadObject.user_id == user_id,
     ))
-    await session.commit()
-
     payload = _build_payload(request, item_id, user_id)
+    # The job commits with the item, so processing cannot be lost if the
+    # broker is down; the dispatcher sends it later.
+    job = await enqueue_item_job(session, user_id, item_id, payload)
+    await record_change(session, user_id, "source_item", item_id, "created")
+    await session.commit()
+    await dispatch_jobs(session, [job.id])
 
-    task = process_item.delay(payload)
-
-    return IngestResponse(item_id=str(item_id), task_id=task.id)
+    return IngestResponse(item_id=str(item_id), task_id=str(job.id))
 
 
 @router.post("/ingest/batch", response_model=BatchIngestResponse)
@@ -222,6 +249,12 @@ async def ingest_batch(
             await require_owned_ingest(session, user_id, item.storage_key, item.user_id)
         except HTTPException as exc:
             results[index] = BatchIngestItemResponse(index=index, status="rejected", error=exc.detail)
+            continue
+        duplicate = await _already_ingested(session, user_id, item.storage_key)
+        if duplicate is not None:
+            results[index] = BatchIngestItemResponse(
+                index=index, status="duplicate", item_id=duplicate[0], task_id=duplicate[1] or None,
+            )
             continue
         valid_entries.append((index, item))
 
@@ -257,20 +290,24 @@ async def ingest_batch(
             UploadObject.storage_key.in_([item.storage_key for _, item in valid_entries]),
             UploadObject.user_id == user_id,
         ))
-        await session.commit()
-
+        queued_jobs = []
         for (index, item), source_item in zip(valid_entries, source_items):
             payload = _build_payload(item, source_item.id, user_id)
-            task = process_item.delay(payload)
+            queued_jobs.append((index, source_item, await enqueue_item_job(session, user_id, source_item.id, payload)))
+            await record_change(session, user_id, "source_item", source_item.id, "created")
+        await session.commit()
+        await dispatch_jobs(session, [job.id for _, _, job in queued_jobs])
+
+        for index, source_item, job in queued_jobs:
             results[index] = BatchIngestItemResponse(
                 index=index,
                 status="queued",
                 item_id=str(source_item.id),
-                task_id=task.id,
+                task_id=str(job.id),
             )
 
     finalized = [entry for entry in results if entry is not None]
-    accepted = sum(1 for entry in finalized if entry.status == "queued")
+    accepted = sum(1 for entry in finalized if entry.status in {"queued", "duplicate"})
     failed = len(finalized) - accepted
 
     return BatchIngestResponse(

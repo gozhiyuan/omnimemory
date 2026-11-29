@@ -19,6 +19,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..ai.prompt_manager import get_prompt_manager
 from ..ai.prompt_manifest import (
     get_api_updatable_prompts,
@@ -26,6 +27,7 @@ from ..ai.prompt_manifest import (
     get_prompt_spec,
 )
 from ..auth import get_current_user_id
+from ..jobs import enqueue_and_dispatch
 from ..config import get_settings
 from ..db.models import (
     DerivedArtifact,
@@ -546,7 +548,7 @@ async def timeline_for_openclaw(
     # Fetch daily summary
     daily_summary_text: Optional[str] = None
     daily_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type == "daily_summary",
         func.coalesce(ProcessedContext.start_time_utc, ProcessedContext.event_time_utc) >= start_dt,
@@ -560,7 +562,7 @@ async def timeline_for_openclaw(
 
     # Fetch episodes for the day
     episode_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type != "daily_summary",
         func.coalesce(ProcessedContext.start_time_utc, ProcessedContext.event_time_utc) >= start_dt,
@@ -725,8 +727,8 @@ async def ingest_from_openclaw(
     if merged_context:
         task_payload["openclaw_context"] = merged_context
 
-    # Queue processing task
-    celery_app.send_task("pipeline.process_item", args=[task_payload])
+    # Durable job: the row survives a broker outage and is dispatched later.
+    await enqueue_and_dispatch(session, user_id, item.id, task_payload)
 
     return OpenClawIngestResponse(
         success=True,

@@ -19,6 +19,18 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U omnimemory_test -d omnimemory_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      s3:
+        image: rustfs/rustfs:1.0.7
+        env:
+          RUSTFS_ACCESS_KEY: ci_access_key
+          RUSTFS_SECRET_KEY: ci_secret_key_only
+          RUSTFS_VOLUMES: /data
+        ports:
+          - 9000:9000
+      qdrant:
+        image: qdrant/qdrant:v1.20.2
+        ports:
+          - 6333:6333
     env:
       REDIS_URL: redis://localhost:6379/0
       QDRANT_URL: http://localhost:6333
@@ -27,16 +39,30 @@ jobs:
       POSTGRES_USER: lifelog
       POSTGRES_PASSWORD: lifelog
       OMNIMEMORY_TEST_DATABASE_URL: postgresql+asyncpg://omnimemory_test:isolated_ci_only@localhost:5432/omnimemory_test
+      # Backup tests run version-matched pg_dump/pg_restore (server is 15).
+      OMNIMEMORY_TEST_PG_PREFIX: docker run --rm -i --network host postgres:15-alpine
+      OMNIMEMORY_TEST_S3_ENDPOINT: http://localhost:9000
+      OMNIMEMORY_TEST_S3_ACCESS_KEY: ci_access_key
+      OMNIMEMORY_TEST_S3_SECRET_KEY: ci_secret_key_only
+      OMNIMEMORY_TEST_QDRANT_URL: http://localhost:6333
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - name: Install API dependencies
-        run: pip install -e services/api[dev]
+        working-directory: services/api
+        run: |
+          pip install uv
+          uv sync --locked --extra dev
+      - name: Wait for the S3-compatible store
+        run: |
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:9000 && exit 0; sleep 2; done
+          echo "RustFS did not start" && exit 1
       - name: Run API tests
-        run: pytest services/api/tests
+        working-directory: services/api
+        run: uv run --locked --extra dev pytest tests
 
   web-build:
     runs-on: ubuntu-latest

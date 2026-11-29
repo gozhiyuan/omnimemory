@@ -18,7 +18,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import writable
 from ..auth import get_current_user_id
+from ..changes import record_change
+from ..forgetting import is_forgotten
 from ..config import get_settings
 from ..db.models import Device, SourceItem, User
 from ..db.session import get_session
@@ -26,7 +29,7 @@ from ..db.storage_models import UploadObject
 from ..routes.storage import sanitize_filename
 from ..storage import get_storage_provider
 from ..storage_access import validate_object_key
-from ..tasks.process_item import process_item
+from ..jobs import dispatch_jobs, enqueue_item_job
 
 router = APIRouter()
 
@@ -162,12 +165,23 @@ class DeviceConfigResponse(BaseModel):
     burst_interval_sec: int = 180
 
 
+DEFAULT_DEVICE_SECRET = "dev-device-token-secret"
+
+
+def require_device_secret() -> None:
+    """Device tokens signed with the published default secret are forgeable."""
+    settings = get_settings()
+    if settings.device_token_secret == DEFAULT_DEVICE_SECRET and not settings.allow_insecure_dev_auth:
+        raise HTTPException(status_code=503, detail="Set DEVICE_TOKEN_SECRET before pairing devices")
+
+
 @router.post("/pair", response_model=PairResponse)
 async def pair_device(
     request: PairRequest,
     user_id: UUID = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session),
 ) -> PairResponse:
+    require_device_secret()
     settings = get_settings()
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=settings.device_pairing_code_ttl_minutes)
@@ -299,7 +313,7 @@ async def ingest_device_item(
         raise HTTPException(status_code=404, detail="Storage object not found")
     existing = await session.execute(
         select(SourceItem).where(
-            SourceItem.user_id == device.user_id,
+            writable(SourceItem, device.user_id),
             SourceItem.device_id == device.id,
             SourceItem.device_seq == request.seq,
         )
@@ -307,6 +321,10 @@ async def ingest_device_item(
     existing_item = existing.scalar_one_or_none()
     if existing_item and existing_item.storage_key == request.object_key:
         return DeviceIngestResponse(status="duplicate", item_id=str(existing_item.id))
+    if existing_item is None and await is_forgotten(session, device.user_id, "device", f"{device.id}:{request.seq}"):
+        # The owner deleted this capture; a device retry must not recreate it.
+        # "duplicate" tells firmware to stop resending.
+        return DeviceIngestResponse(status="duplicate")
 
     reservation = await session.execute(select(UploadObject).where(
         UploadObject.storage_key == request.object_key,
@@ -377,8 +395,6 @@ async def ingest_device_item(
         UploadObject.user_id == device.user_id,
         UploadObject.device_id == device.id,
     ))
-    await session.commit()
-
     payload = {
         "item_id": str(item_id),
         "storage_key": request.object_key,
@@ -388,9 +404,11 @@ async def ingest_device_item(
         "content_type": content_type,
         "original_filename": original_filename,
     }
-
-    task = process_item.delay(payload)
-    return DeviceIngestResponse(status="queued", item_id=str(item_id), task_id=task.id)
+    job = await enqueue_item_job(session, device.user_id, item_id, payload)
+    await record_change(session, device.user_id, "source_item", item_id, "created")
+    await session.commit()
+    await dispatch_jobs(session, [job.id])
+    return DeviceIngestResponse(status="queued", item_id=str(item_id), task_id=str(job.id))
 
 
 @router.post("/telemetry", response_model=TelemetryResponse)

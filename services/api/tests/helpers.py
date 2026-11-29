@@ -170,3 +170,32 @@ def override_current_user_id(user_id: UUID):
     async def _override():
         return user_id
     return _override
+
+
+class FakeJobQueue:
+    """Stand-in for app.jobs in FakeSession unit tests; records queued payloads."""
+
+    def __init__(self, *, forbid: str | None = None):
+        self.payloads: list[dict[str, Any]] = []
+        self.forbid = forbid
+
+    async def enqueue_item_job(self, _session, _user_id, _item_id, payload, **_kwargs):
+        if self.forbid:
+            raise AssertionError(self.forbid)
+        self.payloads.append(payload)
+        return SimpleNamespace(id=f"job-{len(self.payloads)}")
+
+    async def dispatch_jobs(self, _session, job_ids):
+        return len(job_ids)
+
+    async def enqueue_and_dispatch(self, session, user_id, item_id, payload):
+        return await self.enqueue_item_job(session, user_id, item_id, payload)
+
+
+def install_fake_jobs(monkeypatch, *modules, forbid: str | None = None) -> FakeJobQueue:
+    queue = FakeJobQueue(forbid=forbid)
+    for module in modules:
+        for name in ("enqueue_item_job", "dispatch_jobs", "enqueue_and_dispatch"):
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, getattr(queue, name))
+    return queue

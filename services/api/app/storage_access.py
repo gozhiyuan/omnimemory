@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .access import readable, writable
 from .db.models import ChatAttachment, DerivedArtifact, SourceItem
 from .db.storage_models import UploadObject
 
@@ -38,7 +39,7 @@ async def require_owned_download(
     """Authorize a recorded object; a plausible key prefix never grants access."""
     validate_object_key(key)
     source = select(SourceItem.id).where(
-        SourceItem.user_id == user_id,
+        readable(SourceItem, user_id),
         SourceItem.storage_key == key,
     ).exists()
     artifact_key = or_(
@@ -50,8 +51,8 @@ async def require_owned_download(
     artifact = select(DerivedArtifact.id).join(
         SourceItem, SourceItem.id == DerivedArtifact.source_item_id
     ).where(
-        DerivedArtifact.user_id == user_id,
-        SourceItem.user_id == user_id,
+        readable(DerivedArtifact, user_id),
+        readable(SourceItem, user_id),
         artifact_key,
     ).exists()
     attachment = select(ChatAttachment.id).where(
@@ -83,7 +84,7 @@ async def require_owned_ingest(
         UploadObject.purpose == "uploads",
     ).exists()
     source = select(SourceItem.id).where(
-        SourceItem.user_id == user_id,
+        writable(SourceItem, user_id),
         SourceItem.storage_key == key,
     ).exists()
     result = await session.execute(
@@ -91,3 +92,21 @@ async def require_owned_ingest(
     )
     if result.scalar_one_or_none() is not True:
         raise HTTPException(status_code=404, detail="Storage object not found")
+
+
+_BLOCKED_TYPES = {"image/svg+xml", "application/xhtml+xml", "text/html", "application/javascript", "text/javascript"}
+_MEDIA_PREFIXES = ("image/", "video/", "audio/")
+_DOCUMENT_TYPES = {"application/pdf", "text/plain", "text/markdown"}
+
+
+def validate_upload_content_type(content_type: str, purpose: str) -> None:
+    """Only media and plain documents: active content could run on the app origin."""
+    base = (content_type or "").split(";", 1)[0].strip().lower()
+    allowed = (
+        base not in _BLOCKED_TYPES
+        and "/" in base and base.split("/", 1)[1] != ""
+        and (base.startswith(_MEDIA_PREFIXES) or (purpose != "avatars" and base in _DOCUMENT_TYPES))
+        and (purpose != "avatars" or base.startswith("image/"))
+    )
+    if not allowed:
+        raise HTTPException(status_code=422, detail="Unsupported content type for upload")

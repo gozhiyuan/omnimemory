@@ -48,7 +48,7 @@ class PreflightTests(unittest.TestCase):
             module.validate_media(self.config)
         self.assertEqual(list(self.directory.iterdir()), [])
         self.initialize()
-        self.assertEqual(module.validate_media(self.config), self.directory)
+        self.assertEqual(module.validate_media(self.config), self.directory.resolve())
         self.assertEqual([p.name for p in self.directory.iterdir()], [module.MARKER_NAME])
 
     def test_wrong_identity_is_never_overwritten(self):

@@ -10,14 +10,17 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 
+from ..access import readable, writable
 from ..auth import get_current_user_id
 from ..celery_app import celery_app
 from ..ai import transcribe_media
+from ..changes import record_change
+from ..forgetting import remember_forgotten
 from ..config import get_settings
 from ..db.models import (
     DataConnection,
@@ -383,6 +386,7 @@ async def _persist_daily_summary_update(
                 DailySummary.summary_date == existing_summary_date,
             )
         )
+    await record_change(session, user_id, "processed_context", context.id, "corrected")
     await session.commit()
     await _sync_openclaw_summary_after_update(
         session=session,
@@ -417,7 +421,7 @@ async def _sync_openclaw_summary_after_update(
 
         start, end = _summary_window(summary_date, tz_offset_minutes)
         episode_stmt = select(ProcessedContext).where(
-            ProcessedContext.user_id == user_id,
+            writable(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(True),
             ProcessedContext.context_type == "activity_context",
             ProcessedContext.start_time_utc.is_not(None),
@@ -505,7 +509,7 @@ async def get_timeline(
     offset = timedelta(minutes=offset_minutes)
 
     stmt = select(SourceItem).where(
-        SourceItem.user_id == user_id,
+        readable(SourceItem, user_id),
         SourceItem.processing_status == "completed",
     )
     event_time_expr = func.coalesce(SourceItem.event_time_utc, SourceItem.created_at)
@@ -562,7 +566,7 @@ async def get_timeline(
         }
 
         context_stmt = select(ProcessedContext).where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(False),
             ProcessedContext.source_item_ids.overlap(item_ids),
         )
@@ -762,7 +766,7 @@ async def get_timeline(
 
     episodes_by_date: dict[date, list[TimelineEpisode]] = defaultdict(list)
     episode_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type != "daily_summary",
     )
@@ -823,7 +827,7 @@ async def get_timeline(
 
     daily_summaries_by_date: dict[date, TimelineDailySummary] = {}
     daily_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type == "daily_summary",
     )
@@ -1023,6 +1027,7 @@ async def reset_daily_summary(
         context_id=context.id,
         force_regen=True,
     )
+    await record_change(session, user_id, "processed_context", context.id, "processed")
     await session.commit()
     refreshed = await session.get(ProcessedContext, context.id)
     if not refreshed:
@@ -1133,7 +1138,7 @@ async def get_timeline_items(
 
     event_time_expr = func.coalesce(SourceItem.event_time_utc, SourceItem.created_at)
     filters = [
-        SourceItem.user_id == user_id,
+        readable(SourceItem, user_id),
         SourceItem.processing_status == "completed",
     ]
     if start_date:
@@ -1182,7 +1187,7 @@ async def get_timeline_items(
         }
 
         context_stmt = select(ProcessedContext).where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(False),
             ProcessedContext.source_item_ids.overlap(item_ids),
         )
@@ -1428,7 +1433,7 @@ async def get_timeline_item_detail(
         caption = caption_payload.get("text")
 
     context_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(False),
         ProcessedContext.source_item_ids.contains([item.id]),
     )
@@ -1523,7 +1528,7 @@ async def get_timeline_episode_detail(
     session: AsyncSession = Depends(get_session),
 ) -> TimelineEpisodeDetail:
     episode_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.processor_versions["episode_id"].astext == episode_id,
     )
@@ -1719,7 +1724,7 @@ async def update_episode_detail(
     session: AsyncSession = Depends(get_session),
 ) -> TimelineEpisodeDetail:
     context_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        writable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type == payload.context_type,
         ProcessedContext.processor_versions["episode_id"].astext == episode_id,
@@ -1750,6 +1755,7 @@ async def update_episode_detail(
         upsert_context_embeddings([context])
     except Exception as exc:  # pragma: no cover - external service dependency
         logger.warning("Episode embedding update failed for {}: {}", episode_id, exc)
+    await record_change(session, user_id, "processed_context", context.id, "corrected")
     await session.commit()
 
     summary_time = context.start_time_utc or context.event_time_utc or context.created_at
@@ -1806,7 +1812,7 @@ async def delete_timeline_item(
     updated_contexts: list[ProcessedContext] = []
     deleted_context_ids: list[str] = []
     context_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        writable(ProcessedContext, user_id),
         ProcessedContext.source_item_ids.contains([item.id]),
     )
     context_rows = await session.execute(context_stmt)
@@ -1827,7 +1833,7 @@ async def delete_timeline_item(
                 affected_episode_items.setdefault(episode_key, remaining[0])
 
     canonical_stmt = select(SourceItem).where(
-        SourceItem.user_id == user_id,
+        writable(SourceItem, user_id),
         SourceItem.canonical_item_id == item.id,
         SourceItem.id != item.id,
     )
@@ -1839,7 +1845,7 @@ async def delete_timeline_item(
         dup_stmt = (
             select(SourceItem)
             .where(
-                SourceItem.user_id == user_id,
+                writable(SourceItem, user_id),
                 SourceItem.content_hash == item.content_hash,
                 SourceItem.id != item.id,
             )
@@ -1858,7 +1864,13 @@ async def delete_timeline_item(
             continue
         canonical_item.canonical_item_id = canonical_item.id
 
+    await remember_forgotten(session, user_id, item.provider, item.external_id)
     await session.delete(item)
+    await record_change(session, user_id, "source_item", item.id, "deleted")
+    for context_id in deleted_context_ids:
+        await record_change(session, user_id, "processed_context", UUID(context_id), "deleted")
+    for context in updated_contexts:
+        await record_change(session, user_id, "processed_context", context.id, "processed")
     await session.commit()
 
     for remaining_item_id in affected_episode_items.values():
@@ -1887,3 +1899,99 @@ async def delete_timeline_item(
             logger.warning("Failed to refresh embeddings: {}", exc)
 
     return DeleteResponse(item_id=item_id, status="deleted")
+
+
+# --- Owner corrections (COR-01) and forgotten imports (LIFE-01) -------------
+
+class ItemCorrectionRequest(BaseModel):
+    event_time: datetime
+
+    @field_validator("event_time")
+    @classmethod
+    def _aware(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("event_time must include a timezone offset")
+        return value
+
+
+class ContextCorrectionRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    summary: Optional[str] = Field(default=None, max_length=20_000)
+    keywords: Optional[list[str]] = Field(default=None, max_length=50)
+
+
+class CorrectionResponse(BaseModel):
+    id: UUID
+    status: str = "corrected"
+
+
+@router.patch("/items/{item_id}", response_model=CorrectionResponse)
+async def correct_timeline_item(
+    item_id: UUID,
+    payload: ItemCorrectionRequest,
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> CorrectionResponse:
+    """Correct when something happened; derived records follow the human value."""
+    item = (await session.execute(
+        select(SourceItem).where(SourceItem.id == item_id, writable(SourceItem, user_id))
+    )).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    corrected = payload.event_time.astimezone(timezone.utc)
+    item.event_time_utc = corrected
+    # "manual" is preserved by the pipeline's event-time step on reprocess.
+    item.event_time_source, item.event_time_confidence = "manual", 1.0
+    contexts = (await session.execute(select(ProcessedContext).where(
+        writable(ProcessedContext, user_id),
+        ProcessedContext.is_episode.is_(False),
+        ProcessedContext.source_item_ids == [item.id],
+    ))).scalars().all()
+    for context in contexts:
+        context.event_time_utc = corrected
+    await session.flush()
+    if contexts:
+        try:
+            upsert_context_embeddings(list(contexts))
+        except Exception as exc:  # pragma: no cover - external service dependency
+            logger.warning("Embedding refresh after time correction failed for {}: {}", item.id, exc)
+    await record_change(session, user_id, "source_item", item.id, "corrected")
+    for context in contexts:
+        await record_change(session, user_id, "processed_context", context.id, "corrected")
+    await session.commit()
+    # Episodes and daily summaries are rebuilt from the corrected time.
+    celery_app.send_task("episodes.update_for_item", args=[str(item.id)])
+    return CorrectionResponse(id=item.id)
+
+
+@router.patch("/contexts/{context_id}", response_model=CorrectionResponse)
+async def correct_context(
+    context_id: UUID,
+    payload: ContextCorrectionRequest,
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> CorrectionResponse:
+    """Correct a machine description; reprocessing will not overwrite it."""
+    context = (await session.execute(
+        select(ProcessedContext).where(ProcessedContext.id == context_id, writable(ProcessedContext, user_id))
+    )).scalar_one_or_none()
+    if context is None:
+        raise HTTPException(status_code=404, detail="Context not found")
+    if payload.title is not None:
+        context.title = payload.title
+    if payload.summary is not None:
+        context.summary = payload.summary
+    if payload.keywords is not None:
+        context.keywords = payload.keywords
+    context.vector_text = build_vector_text(
+        context.title, context.summary, context.keywords or [], context_type=context.context_type,
+    )
+    context.processor_versions = {**(context.processor_versions or {}), "edited_by_user": True}
+    await session.flush()
+    try:
+        upsert_context_embeddings([context])
+    except Exception as exc:  # pragma: no cover - external service dependency
+        logger.warning("Embedding refresh after correction failed for {}: {}", context.id, exc)
+    await record_change(session, user_id, "processed_context", context.id, "corrected")
+    await session.commit()
+    return CorrectionResponse(id=context.id)

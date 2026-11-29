@@ -23,6 +23,13 @@
 - Single and batch ingestion validate storage references before creating source items or dispatching tasks; batch errors are reported per item.
 - Storage ownership checks are not completion of Family sharing. Full household grants must later enter the same access policy.
 
+## Access policy
+
+- `app/access.py` is the single policy for shareable memory models (`SourceItem`, `ProcessedContext`, `DerivedArtifact`, `TextMemory`). Viewer queries filter with `readable(model, user_id)`; owner mutations with `writable(model, user_id)`. `readable()` adds active household grants (migration 019) for members while both owner and viewer belong to the household; `writable()` stays owner-only; `owned()` serves personal views such as dashboard counts. Grants are created and revoked only by the owner in an interactive session. See [Family sharing](../../family-sharing.md). A test fails when a viewer path filters these models directly. Background tasks, pipeline steps, and admin scripts act as the owner and are exempt.
+- Personal records (settings, API keys, chat sessions, usage, upload reservations) are never shared and keep direct owner filters.
+- Vector queries must name an owner; `vector_owner_filter()` refuses unscoped searches.
+- Every authenticated mutation route declares its capability in `auth.ROUTE_CAPABILITIES`, keyed by method and route template. A test fails on undeclared or stale entries. Undeclared mutations fall back to the broad historical `write` scope.
+
 ## Selected text capture
 
 - Capture is a bounded memory operation, not a conversation listener, all-chat sync, or a Notion writer.
@@ -34,7 +41,7 @@
 - No source URL is fetched as a side effect of capture.
 - Enforce user-scoped idempotency transactionally in Postgres. Repeating a key/payload returns the same result; different payload with the same key returns conflict. Cross-user equality is not exposed.
 - A successful durable save has a stable ID/revision and an accurate processing/searchability state. The first text slice stores private text in dedicated tables and is immediately searchable through SQL, so `ready` describes SQL retrieval; no embedding or Qdrant indexing is performed by text capture.
-- Every lookup, search, change feed, correction, export, and deletion must enforce owner visibility. The integrated `/memory/changes` feed covers text memories only; unified media/text changes and generic export remain full-release work.
+- Every lookup, search, change feed, correction, export, and deletion must enforce owner visibility. `/memory/changes` serves the unified `memory_changes` log (migration 018): text memories, source items, and processed contexts, with `resource_type`/`resource_id` and kinds `created`, `corrected`, `processed`, `deleted`. Rows carry identifiers only, never bodies. `memory_id` remains as a deprecated alias for text entries. Writers append through `app.changes.record_change()` immediately before commit; it takes the owner row lock so cursors never skip uncommitted earlier changes. Generic export remains full-release work.
 - Text correction routes require `memory:correct`; deletion requires `memory:delete`. Ingest-only `memory:write` credentials cannot invoke either. Corrections preserve provenance/revision semantics. Tombstones prevent normal retry/reimport from resurrecting deleted content and do not retain forgotten body text.
 - Dedicated text-domain tables are acceptable for the bounded first slice when they preserve source/assertion semantics and do not create an authoritative contact/journal/chat product. Document integration gaps with media timeline and unified retrieval.
 

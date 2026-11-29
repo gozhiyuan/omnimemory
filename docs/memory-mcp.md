@@ -65,3 +65,25 @@ revision history, and deletion. Mobile navigation supports narrow screens.
 Styles are compiled locally with Tailwind; the production shell does not fetch
 runtime CSS, fonts, or application libraries from a third-party CDN. Server-side
 Gemini keys are never injected into the web bundle, including legacy demo code.
+
+
+## Day evidence bundles
+
+`get_day_context` (MCP) and `GET /memory/days/{date}?timezone=` (HTTP) return
+the same bundle:
+
+- `sources`: every readable record for the local day, with owner
+  (`self` or `household_member`), type, local event time and its source,
+  processing status, a note for failed or paused items, and descriptions
+  labeled `machine_generated` or `corrected_by_owner`.
+- `text`: selected text saved for that day, with content form and app.
+- `coverage`: counts by processing status, how many items are still
+  unanalyzed, the first and last known event times, whether the list was
+  truncated, and `complete: false`. The bundle never claims a whole day.
+- `range`: the half-open UTC interval for the local day. Daylight-saving days
+  are 23 or 25 hours long.
+- `change_cursor`: pass it to `get_changes` later to learn what was corrected,
+  processed, or deleted since the bundle was read.
+
+Assistants should cite source IDs, say when coverage is partial, and treat
+machine descriptions as leads rather than independent evidence.

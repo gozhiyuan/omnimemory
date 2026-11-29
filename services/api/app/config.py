@@ -38,8 +38,12 @@ class Settings(BaseSettings):
     qdrant_url: AnyUrl = Field(..., description="Qdrant HTTP endpoint")
     qdrant_collection: str = "lifelog-items-v2"
     embedding_dimension: int = Field(default=3072, ge=1, description="Embedding vector size")
-    embedding_provider: Literal["gemini", "none"] = "gemini"
+    embedding_provider: Literal["gemini", "openai", "none"] = "gemini"
     embedding_model: str = "gemini-embedding-001"
+    openai_api_key: Optional[str] = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    # Default monthly AI budget per person in USD; unset means unlimited.
+    ai_monthly_budget_usd: Optional[float] = Field(default=None, ge=0)
     embedding_batch_size: int = Field(default=16, ge=1)
     embedding_timeout_seconds: int = 30
     postgres_host: str = "localhost"
@@ -76,6 +80,8 @@ class Settings(BaseSettings):
     # Auth (OIDC)
     auth_enabled: bool = True
     allow_insecure_dev_auth: bool = False
+    # Set only after every pre-upgrade account is bound or deliberately retired.
+    oidc_legacy_review_complete: bool = False
     oidc_issuer_url: Optional[AnyUrl] = None
     oidc_audience: Optional[str] = None
     oidc_jwks_url: Optional[AnyUrl] = None

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth import get_current_user_id
 from ..db.models import ProcessedContext, SourceItem
 from ..db.session import get_session
+from ..rag import _shared_context_ids
 from ..vectorstore import search_contexts
 from ..user_settings import resolve_user_tz_offset_minutes
 
@@ -56,10 +57,12 @@ async def search_items(
 
     provider_filter = provider.strip() if provider else None
 
+    shared_ids = await _shared_context_ids(session, user_id)
     results = search_contexts(
         q,
         limit=limit,
         user_id=str(user_id),
+        shared_context_ids=shared_ids,
         is_episode=True,
         start_time=filter_start,
         end_time=filter_end,
@@ -69,6 +72,7 @@ async def search_items(
             q,
             limit=limit * 2,
             user_id=str(user_id),
+            shared_context_ids=shared_ids,
             start_time=filter_start,
             end_time=filter_end,
         )

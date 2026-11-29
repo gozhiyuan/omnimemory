@@ -12,9 +12,10 @@ from app.db.session import get_session
 from app.db.storage_models import UploadObject
 from app.main import app
 from app.routes import devices as devices_module
+from app.routes import openclaw as openclaw_module
 from fastapi.testclient import TestClient
 
-from tests.helpers import FakeResult, FakeSession, FakeStorage, override_get_session
+from tests.helpers import FakeResult, FakeSession, FakeStorage, install_fake_jobs, override_get_session
 
 OWNER = UUID("12345678-1234-5678-1234-567812345678")
 DEVICE_ID = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
@@ -27,7 +28,7 @@ def configure(session, monkeypatch, *, scopes=None):
     )
     app.dependency_overrides[get_session] = override_get_session(session)
     monkeypatch.setattr(celery_app, "send_task", lambda *_args, **_kwargs: pytest.fail("Unexpected task dispatch"))
-    monkeypatch.setattr(devices_module.process_item, "delay", lambda *_: pytest.fail("Unexpected device task"))
+    install_fake_jobs(monkeypatch, devices_module, openclaw_module, forbid="Unexpected job")
     return TestClient(app)
 
 
@@ -70,8 +71,7 @@ def test_enabled_openclaw_accepts_owned_reference(monkeypatch):
     session = FakeSession(results=[FakeResult(scalar=True)])
     monkeypatch.setattr(get_settings(), "openclaw_enabled", True)
     client = configure(session, monkeypatch)
-    tasks = []
-    monkeypatch.setattr(celery_app, "send_task", lambda *args, **kwargs: tasks.append((args, kwargs)))
+    queue = install_fake_jobs(monkeypatch, openclaw_module)
     response = client.post("/api/openclaw/ingest", json={
         "storage_key": f"users/{OWNER}/uploads/owned.jpg", "item_type": "photo",
     })
@@ -79,7 +79,7 @@ def test_enabled_openclaw_accepts_owned_reference(monkeypatch):
     assert session.committed
     item, = [entry for entry in session.added if isinstance(entry, SourceItem)]
     assert item.user_id == OWNER
-    assert len(tasks) == 1
+    assert len(queue.payloads) == 1
 
 
 def test_read_only_key_cannot_ingest_through_openclaw(monkeypatch):
@@ -131,10 +131,11 @@ def test_device_cannot_alias_any_object_without_its_own_reservation(monkeypatch,
 
 
 def test_device_ingest_uses_owned_reservation(monkeypatch):
-    session = FakeSession(results=[FakeResult(scalar=None), FakeResult(scalar=SimpleNamespace())])
+    # No earlier item for this sequence, no forgotten tombstone, then the reservation.
+    session = FakeSession(results=[FakeResult(scalar=None), FakeResult(scalar=None), FakeResult(scalar=SimpleNamespace())])
     client = device_client(session, monkeypatch)
-    calls = []
-    monkeypatch.setattr(devices_module.process_item, "delay", lambda payload: calls.append(payload) or SimpleNamespace(id="task"))
+    queue = install_fake_jobs(monkeypatch, devices_module)
+    calls = queue.payloads
     response = client.post("/devices/ingest", json={"object_key": f"devices/{DEVICE_ID}/reserved.jpg", "seq": 3})
     assert response.status_code == 200
     assert response.json()["status"] == "queued"

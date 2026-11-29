@@ -8,9 +8,11 @@ from kombu import Exchange, Queue
 from loguru import logger
 
 from .config import get_settings
+from .logging_redaction import install as install_log_redaction
 
 
 celery_app = Celery("lifelog")
+install_log_redaction()
 
 
 def configure_celery() -> None:
@@ -25,6 +27,18 @@ def configure_celery() -> None:
         timezone="UTC",
         beat_scheduler="celery.beat:PersistentScheduler",
         beat_schedule={
+            "jobs-dispatch": {
+                "task": "jobs.dispatch",
+                "schedule": 30.0,
+            },
+            "uploads-cleanup": {
+                "task": "uploads.cleanup_sessions",
+                "schedule": 3600.0,
+            },
+            "budgets-resume": {
+                "task": "budgets.resume_paused",
+                "schedule": crontab(hour=1, minute=15),
+            },
             "health-ping": {
                 "task": "health.ping",
                 "schedule": 60.0,
@@ -50,6 +64,11 @@ def configure_celery() -> None:
             Queue("default", Exchange("default"), routing_key="default"),
         ),
         task_default_queue="default",
+        # Acknowledge after the task runs so a worker crash redelivers it; the
+        # processing_jobs row turns a redelivered finished job into a no-op.
+        task_acks_late=True,
+        task_reject_on_worker_lost=True,
+        worker_prefetch_multiplier=1,
         task_default_exchange="default",
         task_default_routing_key="default",
     )

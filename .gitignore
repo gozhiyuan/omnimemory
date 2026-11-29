@@ -32,3 +32,7 @@ orchestration/prometheus-data/
 orchestration/grafana-data/
 qdrant_data/
 pg_data/
+
+# Generated Playwright output
+apps/web/test-results/
+apps/web/playwright-report/

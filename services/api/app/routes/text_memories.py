@@ -16,8 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..auth import AuthUser, get_current_user, require_scope
 from ..config import get_settings
+from ..db.change_models import MemoryChange
 from ..db.session import get_session
 from ..db.text_memory_models import TextMemory, TextMemoryRevision
 from ..text_memories import capture_text, correct_text, delete_text, get_owned_memory
@@ -182,10 +184,15 @@ class TextMemorySearchResponse(BaseModel):
 
 
 class TextMemoryChange(BaseModel):
+    """One entry of the unified media/text change log (identifiers only)."""
+
     change_id: int
-    memory_id: UUID
-    revision: int
-    kind: Literal["created", "corrected", "deleted"]
+    resource_type: Literal["text_memory", "source_item", "processed_context"]
+    resource_id: UUID
+    # Deprecated alias kept for text clients: set only for text memories.
+    memory_id: UUID | None = None
+    revision: int | None = None
+    kind: Literal["created", "corrected", "processed", "deleted"]
     changed_at: datetime
 
 
@@ -288,7 +295,7 @@ async def search_text_memories(
 ) -> TextMemorySearchResponse:
     require_scope(user, "memory:read")
     statement = select(TextMemory).where(
-        TextMemory.user_id == user.id, TextMemory.deleted_at.is_(None)
+        readable(TextMemory, user.id), TextMemory.deleted_at.is_(None)
     )
     query = request.query.strip()
     if query:
@@ -330,18 +337,18 @@ async def get_text_memory_changes(
 ) -> TextMemoryChangesResponse:
     require_scope(user, "memory:read")
     result = await session.execute(
-        select(TextMemoryRevision)
-        .where(
-            TextMemoryRevision.user_id == user.id, TextMemoryRevision.change_id > after
-        )
-        .order_by(TextMemoryRevision.change_id)
+        select(MemoryChange)
+        .where(MemoryChange.user_id == user.id, MemoryChange.change_id > after)
+        .order_by(MemoryChange.change_id)
         .limit(limit + 1)
     )
     rows = list(result.scalars().all())
     changes = [
         TextMemoryChange(
             change_id=row.change_id,
-            memory_id=row.memory_id,
+            resource_type=row.resource_type,
+            resource_id=row.resource_id,
+            memory_id=row.resource_id if row.resource_type == "text_memory" else None,
             revision=row.revision,
             kind=row.kind,
             changed_at=row.changed_at,
@@ -428,7 +435,8 @@ async def delete_text_memory(
     session: SessionDependency,
     expected_revision: int = Query(ge=1),
 ) -> TextMemoryDeletionResponse:
-    _check_write(user, capability="memory:delete")
+    # Forgetting is never gated on the capture switch: owners can always delete.
+    require_scope(user, "memory:delete")
     memory = await delete_text(
         session, user.id, memory_id, expected_revision=expected_revision
     )

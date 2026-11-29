@@ -9,10 +9,10 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .db.models import User
+from .access import readable, writable
+from .changes import lock_owner, record_change
 from .db.text_memory_models import TextMemory, TextMemoryRevision
 
 
@@ -25,25 +25,17 @@ def request_fingerprint(payload: dict) -> str:
 
 
 async def _lock_owner(session: AsyncSession, user_id: UUID) -> None:
-    """Serialize each owner's writes before allocating change-feed sequence IDs.
-
-    PostgreSQL sequences alone do not establish commit order. Holding the user
-    row lock until commit prevents a cursor from skipping an earlier, still
-    uncommitted change belonging to the same owner.
-    """
-    await session.execute(
-        insert(User).values(id=user_id).on_conflict_do_nothing(index_elements=[User.id])
-    )
-    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
+    """Serialize each owner's writes; see ``app.changes`` for why."""
+    await lock_owner(session, user_id)
 
 
 async def get_owned_memory(
-    session: AsyncSession, user_id: UUID, memory_id: UUID
+    session: AsyncSession, user_id: UUID, memory_id: UUID, *, for_change: bool = False
 ) -> TextMemory:
+    """Load a live memory the user may read, or (``for_change``) may modify."""
+    visible = writable(TextMemory, user_id) if for_change else readable(TextMemory, user_id)
     result = await session.execute(
-        select(TextMemory).where(
-            TextMemory.id == memory_id, TextMemory.user_id == user_id
-        )
+        select(TextMemory).where(TextMemory.id == memory_id, visible)
     )
     memory = result.scalar_one_or_none()
     if memory is None or memory.deleted_at is not None:
@@ -70,7 +62,7 @@ async def capture_text(
         await _lock_owner(session, user_id)
         result = await session.execute(
             select(TextMemory).where(
-                TextMemory.user_id == user_id, TextMemory.idempotency_key == key
+                writable(TextMemory, user_id), TextMemory.idempotency_key == key
             )
         )
         existing = result.scalar_one_or_none()
@@ -93,7 +85,7 @@ async def capture_text(
             result = await session.execute(
                 select(TextMemory.id).where(
                     TextMemory.id.in_(derived_from),
-                    TextMemory.user_id == user_id,
+                    writable(TextMemory, user_id),
                     TextMemory.deleted_at.is_(None),
                 )
             )
@@ -143,6 +135,7 @@ async def capture_text(
                 snapshot=_snapshot(memory),
             )
         )
+        await record_change(session, user_id, "text_memory", memory.id, "created", revision=1)
         await session.commit()
         return memory, True
     except Exception:
@@ -162,7 +155,7 @@ async def correct_text(
     """Retain original testimony and append an explicit human correction."""
     try:
         await _lock_owner(session, user_id)
-        memory = await get_owned_memory(session, user_id, memory_id)
+        memory = await get_owned_memory(session, user_id, memory_id, for_change=True)
         if memory.revision != expected_revision:
             raise HTTPException(
                 status_code=409,
@@ -180,6 +173,9 @@ async def correct_text(
                 snapshot=_snapshot(memory, reason=reason),
             )
         )
+        await record_change(
+            session, user_id, "text_memory", memory.id, "corrected", revision=memory.revision
+        )
         await session.commit()
         return memory
     except Exception:
@@ -193,7 +189,7 @@ async def delete_text(
     """Erase stored text and revision bodies while preserving a minimal tombstone."""
     try:
         await _lock_owner(session, user_id)
-        memory = await get_owned_memory(session, user_id, memory_id)
+        memory = await get_owned_memory(session, user_id, memory_id, for_change=True)
         if memory.revision != expected_revision:
             raise HTTPException(
                 status_code=409,
@@ -223,6 +219,9 @@ async def delete_text(
                 kind="deleted",
                 snapshot={},
             )
+        )
+        await record_change(
+            session, user_id, "text_memory", memory.id, "deleted", revision=memory.revision
         )
         await session.commit()
         return memory

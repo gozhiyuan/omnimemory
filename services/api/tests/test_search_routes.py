@@ -59,7 +59,8 @@ def test_search_basic(monkeypatch):
     def fake_search_contexts(*args, **kwargs):
         return [_make_search_result(context_id, is_episode=True)]
 
-    fake_session = FakeSession([FakeResult(scalars=[context])])
+    # First query: contexts shared with the viewer (none); then the context lookup.
+    fake_session = FakeSession([FakeResult(), FakeResult(scalars=[context])])
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
     app.dependency_overrides[get_current_user_id] = override_current_user_id(TEST_USER_ID)
@@ -106,7 +107,8 @@ def test_search_with_date_filter(monkeypatch):
         assert kwargs.get("end_time") is not None
         return [_make_search_result(context_id, is_episode=True)]
 
-    fake_session = FakeSession([FakeResult(scalars=[context])])
+    # First query: contexts shared with the viewer (none); then the context lookup.
+    fake_session = FakeSession([FakeResult(), FakeResult(scalars=[context])])
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
     app.dependency_overrides[get_current_user_id] = override_current_user_id(TEST_USER_ID)
@@ -229,7 +231,8 @@ def test_search_enriches_results_with_db_data(monkeypatch):
     def fake_search_contexts(*args, **kwargs):
         return [_make_search_result(context_id, is_episode=True)]
 
-    fake_session = FakeSession([FakeResult(scalars=[context])])
+    # First query: contexts shared with the viewer (none); then the context lookup.
+    fake_session = FakeSession([FakeResult(), FakeResult(scalars=[context])])
 
     app.dependency_overrides[get_session] = override_get_session(fake_session)
     app.dependency_overrides[get_current_user_id] = override_current_user_id(TEST_USER_ID)

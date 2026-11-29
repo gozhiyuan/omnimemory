@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -61,37 +62,163 @@ def require_session_user(user: AuthUser) -> None:
         raise HTTPException(status_code=403, detail="API-key management requires an interactive session.")
 
 
-READ_ONLY_POST_PATHS = frozenset({
-    "/memory/search", "/memory/items/search", "/storage/download-url", "/search",
-})
+SESSION = "session"
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# Every authenticated mutation route declares its capability here; a test
+# fails when a route is missing or stale. Unmatched mutations fall back to the
+# broad historical `write` scope, so an undeclared route is never more open.
+ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
+    # Read-only queries that use POST bodies.
+    ("POST", "/memory/search"): "memory:read",
+    ("POST", "/memory/items/search"): "memory:read",
+    ("POST", "/storage/download-url"): "memory:read",
+    ("POST", "/api/openclaw/search"): "memory:read",
+    ("POST", "/api/openclaw/search-advanced"): "memory:read",
+    # Ingestion.
+    ("POST", "/memory/ingest"): "memory:write",
+    ("POST", "/upload/ingest"): "memory:write",
+    ("POST", "/upload/ingest/batch"): "memory:write",
+    ("POST", "/storage/upload-url"): "memory:write",
+    ("POST", "/storage/upload-sessions"): "memory:write",
+    ("POST", "/storage/upload-sessions/{session_id}/parts"): "memory:write",
+    ("POST", "/storage/upload-sessions/{session_id}/complete"): "memory:write",
+    # Cancelling an unfinished upload is not deleting a memory.
+    ("DELETE", "/storage/upload-sessions/{session_id}"): "memory:write",
+    ("POST", "/api/openclaw/ingest"): "memory:write",
+    # Human corrections and curation.
+    ("PATCH", "/memory/items/{memory_id}"): "memory:correct",
+    ("POST", "/memory/people"): "memory:correct",
+    ("PATCH", "/memory/people/{person_id}"): "memory:correct",
+    ("DELETE", "/memory/people/{person_id}"): "memory:correct",
+    ("PATCH", "/timeline/daily-summaries/{context_id}"): "memory:correct",
+    ("POST", "/timeline/daily-summaries/{context_id}/voice"): "memory:correct",
+    ("PATCH", "/timeline/episodes/{episode_id}"): "memory:correct",
+    ("PATCH", "/timeline/items/{item_id}"): "memory:correct",
+    ("PATCH", "/timeline/contexts/{context_id}"): "memory:correct",
+    ("POST", "/timeline/highlights"): "memory:correct",
+    ("DELETE", "/timeline/highlights/{highlight_date}"): "memory:correct",
+    # Forgetting.
+    ("DELETE", "/memory/items/{memory_id}"): "memory:delete",
+    ("DELETE", "/timeline/items/{item_id}"): "memory:delete",
+    # Lifting a tombstone re-enables importing forgotten content: owner only.
+    ("DELETE", "/memory/forgotten-imports"): SESSION,
+    # Regeneration that may spend model budget.
+    ("POST", "/timeline/daily-summaries/{context_id}/reset"): "memory:reprocess",
+    ("POST", "/settings/weekly-recap"): "memory:reprocess",
+    ("POST", "/timeline/items/{item_id}/reprocess"): "memory:reprocess",
+    # Devices.
+    ("POST", "/devices/pair"): "device:manage",
+    # Settings, credentials, and integrations need an interactive session.
+    ("PUT", "/settings"): SESSION,
+    ("POST", "/settings/api-keys"): SESSION,
+    ("DELETE", "/settings/api-keys/{key_id}"): SESSION,
+    ("PUT", "/api/openclaw/prompts/{name}"): SESSION,
+    ("DELETE", "/api/openclaw/prompts/{name}"): SESSION,
+    ("PATCH", "/api/openclaw/settings"): SESSION,
+    ("POST", "/integrations/google/photos/sync"): SESSION,
+    ("POST", "/integrations/google/photos/picker-session"): SESSION,
+    ("POST", "/integrations/google/photos/disconnect"): SESSION,
+    # Household membership and Family sharing: only the person, interactively.
+    ("POST", "/households"): SESSION,
+    ("POST", "/households/invitations"): SESSION,
+    ("POST", "/households/join"): SESSION,
+    ("DELETE", "/households/members/{member_id}"): SESSION,
+    ("POST", "/memory/grants"): SESSION,
+    ("DELETE", "/memory/grants/{grant_id}"): SESSION,
+    # Chat and agents write sessions and may call models; no granular scope yet.
+    ("POST", "/chat"): "legacy:write",
+    ("POST", "/chat/image"): "legacy:write",
+    ("POST", "/chat/agents/cartoon"): "legacy:write",
+    ("POST", "/chat/agents/insights"): "legacy:write",
+    ("POST", "/chat/agents/surprise"): "legacy:write",
+    ("POST", "/chat/attachments"): "legacy:write",
+    ("POST", "/chat/feedback"): "legacy:write",
+    ("POST", "/agent/chat"): "legacy:write",
+}
+
+
+def _template_pattern(template: str) -> re.Pattern[str]:
+    parts = re.split(r"(\{[^}]+\})", template)
+    return re.compile("^" + "".join("[^/]+" if part.startswith("{") else re.escape(part) for part in parts) + "$")
+
+
+_TEMPLATE_PATTERNS = [
+    (method, _template_pattern(template), capability)
+    for (method, template), capability in ROUTE_CAPABILITIES.items()
+]
+
+
+def iter_api_routes(routes, prefix: str = ""):
+    """Yield (full template, APIRoute) on any FastAPI version.
+
+    Older FastAPI flattens included routers into ``app.routes`` with full
+    paths; newer versions keep nested included-router nodes whose own route
+    paths lack the prefix.
+    """
+    from fastapi.routing import APIRoute
+
+    for route in getattr(routes, "routes", routes):
+        if isinstance(route, APIRoute):
+            yield prefix + route.path, route
+            continue
+        nested = getattr(route, "original_router", None)
+        if nested is not None:
+            context = getattr(route, "include_context", None)
+            yield from iter_api_routes(nested.routes, prefix + (getattr(context, "prefix", "") or ""))
+
+
+_TEMPLATE_CACHE: dict[int, list[tuple[frozenset[str], str, re.Pattern[str]]]] = {}
+
+
+def route_template(request: Request) -> str | None:
+    """The full route template for this request, never a prefix-less fragment."""
+    path = request.url.path.rstrip("/") or "/"
+    route = request.scope.get("route")
+    candidate = getattr(route, "path", None)
+    if candidate and _template_pattern(candidate.rstrip("/") or "/").match(path):
+        return candidate
+    app = request.scope.get("app")
+    if app is None:
+        return None
+    entries = _TEMPLATE_CACHE.get(id(app))
+    if entries is None:
+        entries = [(frozenset(r.methods or ()), t, _template_pattern(t.rstrip("/") or "/"))
+                   for t, r in iter_api_routes(app.routes)]
+        _TEMPLATE_CACHE[id(app)] = entries
+    for methods, template, pattern in entries:
+        if request.method in methods and pattern.match(path):
+            return template
+    return None
+
+
+def _mutation_capability(method: str, template: str | None, path: str) -> str:
+    if template is not None and (method, template) in ROUTE_CAPABILITIES:
+        return ROUTE_CAPABILITIES[(method, template)]
+    for declared_method, pattern, capability in _TEMPLATE_PATTERNS:
+        if declared_method == method and pattern.match(path):
+            return capability
+    return "legacy:write"
+
+
+def _read_requires_session(path: str) -> bool:
+    return path.startswith(("/settings/api-keys", "/settings/audit-events")) or (
+        path.startswith("/integrations/") and not path.endswith("/status")
+    )
 
 
 def enforce_request_scope(request: Request, user: AuthUser) -> None:
-    path = request.url.path.rstrip("/")
-    if path.startswith("/settings/api-keys") or (
-        (path == "/settings" and request.method not in {"GET", "HEAD", "OPTIONS"})
-        or path.startswith("/integrations/") and not path.endswith("/status")
-    ):
+    path = request.url.path.rstrip("/") or "/"
+    if request.method in READ_METHODS:
+        if _read_requires_session(path):
+            require_session_user(user)
+            return
+        require_scope(user, "memory:read")
+        return
+    capability = _mutation_capability(request.method, route_template(request), path)
+    if capability == SESSION:
         require_session_user(user)
-    is_read = request.method in {"GET", "HEAD", "OPTIONS"} or (
-        request.method == "POST" and path in READ_ONLY_POST_PATHS
-    )
-    if is_read:
-        capability = "memory:read"
-    elif request.method == "POST" and path in {
-        "/memory/ingest", "/upload/ingest", "/upload/ingest/batch", "/storage/upload-url",
-    }:
-        capability = "memory:write"
-    elif path.startswith("/devices/"):
-        capability = "device:manage"
-    elif request.method == "DELETE":
-        capability = "memory:delete"
-    elif "reprocess" in path or "regenerate" in path:
-        capability = "memory:reprocess"
-    elif request.method in {"PATCH", "PUT"} and path.startswith(("/memory/", "/timeline/")):
-        capability = "memory:correct"
-    else:
-        capability = "legacy:write"
+        return
     require_scope(user, capability)
 
 
@@ -151,6 +278,31 @@ def _subject_to_uuid(subject: str, issuer: Optional[str]) -> UUID:
     return uuid5(NAMESPACE_URL, namespace)
 
 
+async def _require_legacy_review(session: AsyncSession, settings: Any) -> None:
+    """Refuse new accounts while pre-binding accounts await operator review.
+
+    Before migration 014 accounts were keyed by email or a different subject
+    hash. Without this guard an existing user whose token lacks a verified
+    email would silently receive a new, empty account after upgrade.
+    """
+    if getattr(settings, "oidc_legacy_review_complete", False):
+        return
+    # The seeded development user is not a person's account; its data is
+    # transferred by the explicit legacy-claim command instead.
+    unbound = select(User.id).where(
+        User.id != DEFAULT_TEST_USER_ID,
+        ~select(UserIdentity.id).where(UserIdentity.user_id == User.id).exists(),
+    ).limit(1)
+    if (await session.execute(unbound)).scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Existing accounts have no identity binding yet. An administrator must link them with "
+                "`python -m app.scripts.bind_oidc_identity` or set OIDC_LEGACY_REVIEW_COMPLETE=true."
+            ),
+        )
+
+
 async def _ensure_oidc_user(session: AsyncSession, payload: dict[str, Any]) -> User:
     """Bind a validated issuer/subject pair; never join accounts by email or UUID sub."""
     issuer, subject = payload.get("iss"), payload.get("sub")
@@ -185,6 +337,7 @@ async def _ensure_oidc_user(session: AsyncSession, payload: dict[str, Any]) -> U
             if bound is not None:
                 return bound
         raise HTTPException(status_code=409, detail="Existing account requires an administrator-reviewed identity binding.")
+    await _require_legacy_review(session, settings)
     name = payload.get(settings.oidc_name_claim) or payload.get("preferred_username")
     user = User(id=user_id, email=email, display_name=name if isinstance(name, str) else None)
     session.add(user)
@@ -288,11 +441,22 @@ async def _validate_api_key(
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_session),
+    request: Request = None,
+) -> AuthUser:
+    user = await _resolve_current_user(credentials, session)
+    if request is not None:
+        request.state.audit_actor = user
+    return user
+
+
+async def _resolve_current_user(
+    credentials: HTTPAuthorizationCredentials | None,
+    session: AsyncSession,
 ) -> AuthUser:
     settings = get_settings()
     if not settings.auth_enabled:
         if not settings.allow_insecure_dev_auth:
-            raise HTTPException(status_code=503, detail="Authentication is disabled without explicit development opt-in.")
+            raise HTTPException(status_code=503, detail="Authentication is disabled without explicit development opt-in. Set AUTH_ENABLED=true, or for local-only development set both AUTH_ENABLED=false and ALLOW_INSECURE_DEV_AUTH=true.")
         return AuthUser(id=DEFAULT_TEST_USER_ID, subject="local", credential_type="local")
 
     if credentials is None or not credentials.credentials:
@@ -326,5 +490,6 @@ async def get_current_user(
 
 
 async def get_current_user_id(request: Request, user: AuthUser = Depends(get_current_user)) -> UUID:
+    request.state.audit_actor = user  # before the scope check, so denials are audited too
     enforce_request_scope(request, user)
     return user.id

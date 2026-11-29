@@ -63,3 +63,23 @@ async def test_concurrent_first_login_uses_one_binding(migrated_database):
     async with factory() as session:
         bindings = (await session.execute(select(UserIdentity))).scalars().all()
         assert len(bindings) == 1
+
+
+@pytest.mark.asyncio
+async def test_unbound_legacy_account_blocks_new_identity_until_bound(migrated_database):
+    factory = async_sessionmaker(migrated_database, expire_on_commit=False)
+    legacy_id = uuid4()
+    async with factory() as session:
+        session.add(User(id=legacy_id, email="legacy@example.test"))
+        await session.commit()
+    payload = {"iss": "https://trusted.example/", "sub": "fresh-subject", "email_verified": False}
+    async with factory() as session:
+        with pytest.raises(Exception) as exc:
+            await _ensure_oidc_user(session, payload)
+        assert getattr(exc.value, "status_code", None) == 409
+    async with factory() as session:
+        session.add(UserIdentity(user_id=legacy_id, issuer="https://trusted.example/", subject="legacy-subject"))
+        await session.commit()
+    async with factory() as session:
+        user = await _ensure_oidc_user(session, payload)
+        assert user.id != legacy_id

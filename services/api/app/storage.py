@@ -142,6 +142,52 @@ class S3StorageProvider(StorageProvider):
         body = resp.get("Body")
         return body.read() if body else b""
 
+    # Multipart uploads (resumable). Other providers do not implement these.
+    def create_multipart(self, key: str, content_type: str) -> str:
+        response = self.client.create_multipart_upload(Bucket=self._bucket(), Key=key, ContentType=content_type)
+        return response["UploadId"]
+
+    def presign_part(self, key: str, upload_id: str, part_number: int, expires_s: int) -> str:
+        url = self.client.generate_presigned_url(
+            "upload_part",
+            Params={"Bucket": self._bucket(), "Key": key, "UploadId": upload_id, "PartNumber": part_number},
+            ExpiresIn=expires_s,
+        )
+        return self._public_url(url)
+
+    def list_parts(self, key: str, upload_id: str) -> list[Dict[str, Any]]:
+        parts: list[Dict[str, Any]] = []
+        marker = 0
+        while True:
+            response = self.client.list_parts(
+                Bucket=self._bucket(), Key=key, UploadId=upload_id, PartNumberMarker=marker
+            )
+            for part in response.get("Parts", []):
+                parts.append({"part_number": part["PartNumber"], "etag": part["ETag"], "size": part["Size"]})
+            if not response.get("IsTruncated"):
+                return parts
+            marker = response.get("NextPartNumberMarker", 0)
+
+    def complete_multipart(self, key: str, upload_id: str, parts: list[Dict[str, Any]]) -> None:
+        self.client.complete_multipart_upload(
+            Bucket=self._bucket(), Key=key, UploadId=upload_id,
+            MultipartUpload={"Parts": [{"PartNumber": p["part_number"], "ETag": p["etag"]} for p in parts]},
+        )
+
+    def abort_multipart(self, key: str, upload_id: str) -> None:
+        try:
+            self.client.abort_multipart_upload(Bucket=self._bucket(), Key=key, UploadId=upload_id)
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            if code not in {"NoSuchUpload", "404"}:
+                raise
+
+    def object_size(self, key: str) -> int | None:
+        try:
+            return int(self.client.head_object(Bucket=self._bucket(), Key=key)["ContentLength"])
+        except ClientError:
+            return None
+
     def store(self, key: str, data: bytes, content_type: str) -> None:
         try:
             self.client.put_object(

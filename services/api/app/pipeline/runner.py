@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from time import perf_counter
-from typing import Any, Dict
+from typing import Any, Awaitable, Callable, Dict
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..budgets import budget_status
 from ..config import get_settings
 from ..db.models import SourceItem
 from ..storage import get_storage_provider
@@ -147,6 +148,8 @@ async def run_pipeline(
     session: AsyncSession,
     item: SourceItem,
     payload: Dict[str, Any],
+    on_step_done: Callable[[str], Awaitable[None]] | None = None,
+    on_step_start: Callable[[], Awaitable[None]] | None = None,
 ) -> PipelineArtifacts:
     settings = get_settings()
     storage = get_storage_provider()
@@ -160,12 +163,19 @@ async def run_pipeline(
         user_settings=user_settings,
     )
     artifacts = PipelineArtifacts(ArtifactStore(session, item))
+    if (await budget_status(session, item.user_id)).exceeded:
+        # Keep the original and cheap steps; paid analysis waits for budget.
+        artifacts.skip_expensive = True
+        artifacts.set("budget_paused", True)
+        logger.info("Pipeline paid steps paused by AI budget item={}", item.id)
     steps = get_pipeline_steps(item.item_type)
     logger.info("Pipeline start item={} steps={}", item.id, [step.name for step in steps])
     for step in steps:
         if artifacts.skip_expensive and step.is_expensive:
             logger.info("Pipeline step skipped item={} step={} reason=dedupe", item.id, step.name)
             continue
+        if on_step_start is not None:
+            await on_step_start()
         started = perf_counter()
         logger.info("Pipeline step start item={} step={} version={}", item.id, step.name, step.version)
         skip_before = artifacts.skip_expensive
@@ -183,5 +193,7 @@ async def run_pipeline(
             details = _step_details(step.name, item, artifacts)
             if details is not None:
                 logger.info("Pipeline step detail item={} step={} detail={}", item.id, step.name, details)
+        if on_step_done is not None:
+            await on_step_done(step.name)
         await session.commit()
     return artifacts

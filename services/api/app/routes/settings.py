@@ -8,12 +8,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import generate_api_key, get_api_key_prefix, get_current_user_id, API_KEY_PREFIX
+from ..db.audit_models import AuditEvent
 from ..db.models import ApiKey, UserSettings
+
+
+from ..access import owned
+from ..budgets import budget_status
+from ..db.models import ApiKey, SourceItem, UserSettings
 from ..db.session import get_session
 from ..recaps import resolve_week_window
 from ..tasks.recaps import weekly_recap_for_user
@@ -297,3 +303,57 @@ async def revoke_api_key(
     await session.commit()
 
     return {"success": True, "message": "API key revoked."}
+
+
+class AuditEventOut(BaseModel):
+    action: str
+    target: dict
+    status_code: int
+    credential_type: str
+    api_key_id: Optional[str] = None
+    created_at: datetime
+
+
+class AuditEventsResponse(BaseModel):
+    events: list[AuditEventOut]
+
+
+@router.get("/settings/audit-events", response_model=AuditEventsResponse)
+async def list_audit_events(
+    limit: int = 100,
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> AuditEventsResponse:
+    """The caller's own audited writes, newest first (interactive session only)."""
+    rows = await session.execute(
+        select(AuditEvent).where(AuditEvent.actor_user_id == user_id)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(max(1, min(limit, 500)))
+    )
+    return AuditEventsResponse(events=[
+        AuditEventOut(action=e.action, target=e.target, status_code=e.status_code,
+                      credential_type=e.credential_type, api_key_id=e.api_key_id, created_at=e.created_at)
+        for e in rows.scalars().all()
+    ])
+
+
+class AiBudgetResponse(BaseModel):
+    month_start: datetime
+    budget_usd: Optional[float]
+    spent_usd: float
+    paused: bool
+    paused_items: int
+
+
+@router.get("/settings/ai-budget", response_model=AiBudgetResponse)
+async def get_ai_budget(
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> AiBudgetResponse:
+    status = await budget_status(session, user_id)
+    paused_items = (await session.execute(
+        select(func.count()).select_from(SourceItem)
+        .where(owned(SourceItem, user_id), SourceItem.processing_status == "paused")
+    )).scalar_one()
+    return AiBudgetResponse(month_start=status.month_start, budget_usd=status.budget_usd,
+                            spent_usd=round(status.spent_usd, 6), paused=status.exceeded,
+                            paused_items=paused_items)

@@ -31,7 +31,39 @@ uv run python -m app.scripts.bind_oidc_identity \
 Use the issuer exactly as it appears in a validated token, including its trailing
 slash. Do not guess a subject from an email, display name, or unverified token.
 The command refuses to reassign an identity already bound to another account.
-It is a local administration command, not a daily assistant tool. New identities
+It is a local administration command, not a daily assistant tool.
+
+Until every pre-upgrade account has a binding, the API refuses to create new
+accounts (HTTP 409) so that a user whose token lacks a verified email is not
+silently given a new, empty account. The seeded development user is excluded;
+its data is claimed separately. After binding or deliberately retiring every
+existing account, set `OIDC_LEGACY_REVIEW_COMPLETE=true` to allow new sign-ups.
+
+### Claiming data created without authentication
+
+Uploads made while authentication was disabled belong to the seeded
+development user. After backing up and binding the person's login, move that
+data to them:
+
+```bash
+uv run python -m app.scripts.claim_legacy_data --to <user-uuid>          # dry run: counts per table
+uv run python -m app.scripts.claim_legacy_data --to <user-uuid> --apply
+```
+
+The claim covers every table with a `user_id` column and runs in one
+transaction. Claimed data stays private (no household grants). Legacy API keys
+are revoked rather than transferred. The person's own settings win over legacy
+settings. Vector ownership is updated afterwards. A conflict, such as an
+existing daily summary for the same date, stops the claim with nothing
+changed. The old `migrate_user_id` script is retired because it linked
+accounts by email.
+
+### Upgrading an instance that ran with authentication disabled
+
+`AUTH_ENABLED` now defaults to `true`. An existing `.env` with
+`AUTH_ENABLED=false` and no `ALLOW_INSECURE_DEV_AUTH=true` returns HTTP 503 for
+every request. Either configure OIDC, or for a local-only instance add
+`ALLOW_INSECURE_DEV_AUTH=true`. New identities
 receive separate accounts; unverified email claims are not stored as identity.
 
 ## API keys
@@ -45,6 +77,8 @@ authorization require an interactive session. Existing `read` remains a read
 alias; historical `write` retains its broad legacy mutation capability for
 compatibility. Replace broad legacy keys with scoped keys during upgrade.
 A write capability does not imply a read capability; select both if needed.
+Chat, agent, and other legacy mutation routes do not yet have granular
+capabilities and still require the historical broad `write` scope.
 API keys cannot create, list, or revoke API keys. Manage keys through an OIDC
 session. Read keys cannot upload, change settings, delete media, or pair devices.
 

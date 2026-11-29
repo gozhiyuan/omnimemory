@@ -14,6 +14,10 @@ from loguru import logger
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 
+import httpx
+
+from .access import vector_owner_filter
+from .embedding_profiles import EmbeddingProfile, active_profile, profile_collections
 from .config import get_settings
 from .ai.usage import log_usage_from_response
 
@@ -40,32 +44,29 @@ def _extract_collection_size(info: Any) -> Optional[int]:
     return None
 
 
-def ensure_collection(vector_size: int) -> None:
+def _collection(profile: EmbeddingProfile | None = None) -> str:
     settings = get_settings()
+    return (profile or active_profile(settings)).collection(settings.qdrant_collection)
+
+
+def ensure_collection(vector_size: int, collection: str | None = None) -> None:
     client = get_qdrant_client()
-    if not client.collection_exists(settings.qdrant_collection):
-        logger.info(
-            "Creating Qdrant collection {} (dim={})",
-            settings.qdrant_collection,
-            vector_size,
-        )
+    collection = collection or _collection()
+    if not client.collection_exists(collection):
+        logger.info("Creating Qdrant collection {} (dim={})", collection, vector_size)
         client.create_collection(
-            collection_name=settings.qdrant_collection,
-            vectors_config=qmodels.VectorParams(
-                size=vector_size,
-                distance=qmodels.Distance.COSINE,
-            ),
+            collection_name=collection,
+            vectors_config=qmodels.VectorParams(size=vector_size, distance=qmodels.Distance.COSINE),
         )
         return
     try:
-        info = client.get_collection(settings.qdrant_collection)
+        info = client.get_collection(collection)
     except Exception:
         return
     existing_size = _extract_collection_size(info)
     if existing_size and existing_size != vector_size:
         raise RuntimeError(
-            f"Qdrant collection {settings.qdrant_collection} size mismatch "
-            f"(expected {vector_size}, found {existing_size})."
+            f"Qdrant collection {collection} size mismatch (expected {vector_size}, found {existing_size})."
         )
 
 
@@ -114,16 +115,47 @@ def _deterministic_text_vector(text: str, size: int) -> List[float]:
     return _deterministic_vector(seed, size)
 
 
+def _openai_http_client() -> httpx.Client:
+    return httpx.Client(timeout=60)
+
+
+def _openai_embed(texts: List[str], profile: EmbeddingProfile, *, user_id, item_id, step_name) -> List[List[float]]:
+    settings = get_settings()
+    if not settings.openai_api_key:
+        raise RuntimeError("OPENAI_API_KEY is required for OpenAI embeddings")
+    vectors: List[List[float]] = []
+    with _openai_http_client() as client:
+        for start in range(0, len(texts), settings.embedding_batch_size):
+            batch = texts[start : start + settings.embedding_batch_size]
+            body: Dict[str, Any] = {"model": profile.model, "input": batch}
+            if profile.model.startswith("text-embedding-3"):
+                body["dimensions"] = profile.dimension
+            response = client.post(
+                f"{settings.openai_base_url.rstrip('/')}/embeddings", json=body,
+                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+            )
+            response.raise_for_status()
+            data = sorted(response.json()["data"], key=lambda entry: entry["index"])
+            if len(data) != len(batch):
+                raise RuntimeError("Embedding response length mismatch.")
+            vectors.extend(entry["embedding"] for entry in data)
+    return vectors
+
+
 def embed_texts(
     texts: List[str],
     *,
     user_id: UUID | str | None = None,
     item_id: UUID | str | None = None,
     step_name: str = "embeddings",
+    profile: EmbeddingProfile | None = None,
 ) -> List[List[float]]:
     settings = get_settings()
-    if settings.embedding_provider == "none":
-        return [_deterministic_text_vector(text, settings.embedding_dimension) for text in texts]
+    profile = profile or active_profile(settings)
+    if profile.provider == "none":
+        return [_deterministic_text_vector(text, profile.dimension) for text in texts]
+    if profile.provider == "openai":
+        return _openai_embed(texts, profile, user_id=user_id, item_id=item_id, step_name=step_name)
 
     client = _get_genai_client()
     vectors: List[List[float]] = []
@@ -131,7 +163,7 @@ def embed_texts(
     for start in range(0, len(texts), batch_size):
         batch = texts[start : start + batch_size]
         response = client.models.embed_content(
-            model=settings.embedding_model,
+            model=profile.model,
             contents=batch,
         )
         log_usage_from_response(
@@ -139,7 +171,7 @@ def embed_texts(
             user_id=user_id,
             item_id=item_id,
             provider="gemini",
-            model=settings.embedding_model,
+            model=profile.model,
             step_name=step_name,
         )
         embeddings = _extract_embeddings(response)
@@ -159,8 +191,8 @@ def embed_text(
     return embed_texts([text], user_id=user_id, item_id=item_id, step_name=step_name)[0]
 
 
-def upsert_context_embeddings(contexts: Iterable[Any]) -> None:
-    """Insert embeddings for processed contexts."""
+def upsert_context_embeddings(contexts: Iterable[Any], profile: EmbeddingProfile | None = None) -> None:
+    """Insert embeddings for processed contexts into the profile's collection."""
 
     settings = get_settings()
     client = get_qdrant_client()
@@ -179,14 +211,17 @@ def upsert_context_embeddings(contexts: Iterable[Any]) -> None:
         if isinstance(source_ids, list):
             unique_source_ids.update(source_ids)
     resolved_item = next(iter(unique_source_ids)) if len(unique_source_ids) == 1 else None
+    profile = profile or active_profile(settings)
+    collection = profile.collection(settings.qdrant_collection)
     vectors = embed_texts(
         vector_texts,
         user_id=resolved_user,
         item_id=resolved_item,
         step_name="embeddings",
+        profile=profile,
     )
-    vector_size = len(vectors[0]) if vectors else settings.embedding_dimension
-    ensure_collection(vector_size)
+    vector_size = len(vectors[0]) if vectors else profile.dimension
+    ensure_collection(vector_size, collection)
     if settings.embedding_provider == "gemini" and settings.embedding_dimension != vector_size:
         logger.warning(
             "Embedding dimension mismatch (config={} actual={}); update settings.embedding_dimension.",
@@ -218,7 +253,7 @@ def upsert_context_embeddings(contexts: Iterable[Any]) -> None:
         return
     logger.info("Upserting {} context embeddings", len(points))
     client.upsert(
-        collection_name=settings.qdrant_collection,
+        collection_name=collection,
         points=points,
         wait=True,
     )
@@ -227,6 +262,7 @@ def upsert_context_embeddings(contexts: Iterable[Any]) -> None:
 def _build_filter(
     user_id: Optional[str],
     *,
+    shared_context_ids: Iterable[str] = (),
     is_episode: Optional[bool] = None,
     context_type: Optional[str] = None,
     start_time: Optional[datetime | str] = None,
@@ -249,9 +285,16 @@ def _build_filter(
                 return None
         return None
 
-    must: list[qmodels.FieldCondition] = []
-    if user_id:
-        must.append(qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=user_id)))
+    owner = vector_owner_filter(user_id)
+    owner_condition = qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=owner))
+    shared = [str(value) for value in shared_context_ids]
+    # The tenant scope is always a mandatory clause: own points, or points the
+    # database says are shared with this viewer. It can never be omitted.
+    scope: Any = (
+        qmodels.Filter(should=[owner_condition, qmodels.HasIdCondition(has_id=shared)])
+        if shared else owner_condition
+    )
+    must: list[Any] = [scope]
     if is_episode is not None:
         must.append(qmodels.FieldCondition(key="is_episode", match=qmodels.MatchValue(value=is_episode)))
     if context_type:
@@ -283,8 +326,6 @@ def _build_filter(
             datetime_range_cls = getattr(qmodels, "DatetimeRange", None) or getattr(qmodels, "DateTimeRange", None)
             if datetime_range_cls and range_kwargs:
                 must.append(qmodels.FieldCondition(key="event_time_utc", range=datetime_range_cls(**range_kwargs)))
-    if not must:
-        return None
     return qmodels.Filter(must=must)
 
 
@@ -293,6 +334,7 @@ def search_contexts(
     limit: int = 5,
     user_id: Optional[str] = None,
     *,
+    shared_context_ids: Iterable[str] = (),
     is_episode: Optional[bool] = None,
     context_type: Optional[str] = None,
     start_time: Optional[datetime | str] = None,
@@ -302,15 +344,17 @@ def search_contexts(
 
     settings = get_settings()
     client = get_qdrant_client()
+    collection = _collection()
     vector = embed_text(query, user_id=user_id, step_name="search_embedding")
-    ensure_collection(len(vector))
+    ensure_collection(len(vector), collection)
     results = client.query_points(
-        collection_name=settings.qdrant_collection,
+        collection_name=collection,
         query=vector,
         limit=limit,
         with_payload=True,
         query_filter=_build_filter(
             user_id,
+            shared_context_ids=shared_context_ids,
             is_episode=is_episode,
             context_type=context_type,
             start_time=start_time,
@@ -328,18 +372,18 @@ def search_contexts(
 
 
 def delete_context_embeddings(context_ids: Iterable[str]) -> None:
+    """Delete from every profile's collection so a rollback never resurrects them."""
     settings = get_settings()
     client = get_qdrant_client()
     ids = [str(context_id) for context_id in context_ids if context_id]
     if not ids:
         return
-    if not client.collection_exists(settings.qdrant_collection):
-        return
-    client.delete(
-        collection_name=settings.qdrant_collection,
-        points_selector=qmodels.PointIdsList(points=ids),
-        wait=True,
-    )
+    for collection in profile_collections(client, settings.qdrant_collection):
+        client.delete(
+            collection_name=collection,
+            points_selector=qmodels.PointIdsList(points=ids),
+            wait=True,
+        )
 
 
 __all__ = [

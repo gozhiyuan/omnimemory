@@ -27,29 +27,16 @@ ROOT = Path(__file__).resolve().parents[2]
 PUBLIC_ORIGIN = "https://memory.smoke.example.test"
 ISSUER = "https://identity.smoke.example.test/"
 AUDIENCE = "omnimemory-smoke"
-OVERRIDE = """\
-x-model-settings: &model-settings
-  EMBEDDING_PROVIDER: none
-  VLM_PROVIDER: none
-  VIDEO_UNDERSTANDING_PROVIDER: none
-  AUDIO_UNDERSTANDING_PROVIDER: none
-  OCR_PROVIDER: none
-  CHAT_PROVIDER: none
-  MAPS_GEOCODING_PROVIDER: none
-  DASHBOARD_CACHE_TTL_SECONDS: "0"
-services:
-  api:
-    environment:
-      <<: *model-settings
-      OIDC_JWKS_URL: http://gateway/smoke-jwks.json
-  worker:
-    environment: *model-settings
-  beat:
-    environment: *model-settings
-  gateway:
-    volumes:
-      - ${SMOKE_JWKS_PATH}:/usr/share/nginx/html/smoke-jwks.json:ro
-"""
+MODEL_CONFIG = {
+    "embedding_provider": "none",
+    "vlm_provider": "none",
+    "video_understanding_provider": "none",
+    "audio_understanding_provider": "none",
+    "ocr_provider": "none",
+    "chat_provider": "none",
+    "maps_geocoding_provider": "none",
+    "dashboard_cache_ttl_seconds": 0,
+}
 
 
 def log(message: str) -> None:
@@ -228,7 +215,7 @@ def hold_source_row(project: Project, item_id: str):
 
 
 def timeline_items(project: Project, token: str) -> list[str]:
-    days = project.api("GET", "/timeline/?tz_offset_minutes=0", token)
+    days = project.api("GET", "/timeline?tz_offset_minutes=0", token)
     return [item["id"] for day in days for item in day["items"]]
 
 
@@ -287,16 +274,21 @@ def exercise(source: Project, target: Project, owner: str, member: str) -> None:
     context_ids = search(source, owner, "quartzfield")
     assert len(context_ids) == 1, "Expected the worker's synthetic audio context in text search"
     assert item_id not in timeline_items(source, member)
+    source.api("GET", f"/timeline/items/{item_id}", member, expected=404)
     assert not search(source, member, "quartzfield")
     download(source, member, kept_key, expected=404)
     grant = source.api("POST", "/memory/grants", owner, data={
         "resource_type": "source_item", "resource_id": item_id,
     })["grant_id"]
     assert item_id in timeline_items(source, member)
+    assert source.api("GET", f"/timeline/items/{item_id}", member)["id"] == item_id
     assert search(source, member, "quartzfield") == context_ids
+    for context_id in context_ids:
+        source.api("GET", f"/memory/context/{context_id}", member)
     assert source.request("GET", download(source, member, kept_key)) == original
     source.api("DELETE", f"/memory/grants/{grant}", owner)
     assert item_id not in timeline_items(source, member)
+    source.api("GET", f"/timeline/items/{item_id}", member, expected=404)
     assert not search(source, member, "quartzfield")
     download(source, member, kept_key, expected=404)
     log("Two identities verified private access, sharing, revocation, and signed Range playback")
@@ -346,10 +338,21 @@ def main() -> None:
         directory = Path(work)
         # Containers must traverse the test directory to read bind mounts.
         directory.chmod(0o755)
-        (directory / "smoke.compose.yml").write_text(OVERRIDE)
         backups = directory / "backups"
         backups.mkdir()
         jwks = directory / "jwks.json"
+        # JSON is valid YAML; use the same mounted config path as a home install.
+        config = directory / "omnimemory.yaml"
+        config.write_text(json.dumps(MODEL_CONFIG))
+        (directory / "smoke.compose.yml").write_text(
+            "services:\n"
+            "  api:\n"
+            "    environment:\n"
+            "      OIDC_JWKS_URL: http://gateway/smoke-jwks.json\n"
+            "  gateway:\n"
+            "    volumes:\n"
+            f"      - {jwks}:/usr/share/nginx/html/smoke-jwks.json:ro\n"
+        )
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pubkey = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
         jwks.write_text(json.dumps({"keys": [dict(pubkey, kid="smoke", alg="RS256", use="sig")]}))
@@ -361,7 +364,7 @@ def main() -> None:
             "OIDC_CLIENT_ID": AUDIENCE,
             "OIDC_AUTH_URL": f"{ISSUER}authorize",
             "OIDC_TOKEN_URL": f"{ISSUER}token",
-            "SMOKE_JWKS_PATH": str(jwks),
+            "OMNI_CONFIG_FILE": str(config),
             "S3_ACCESS_KEY_ID": secrets.token_hex(12),
             "OMNI_BACKUP_DIRECTORY": str(backups),
             "OMNI_MIN_FREE_BYTES": "1073741824",

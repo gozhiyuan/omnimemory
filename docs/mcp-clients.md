@@ -1,6 +1,6 @@
 # Connecting assistant clients
 
-OmniMemory serves MCP over streamable HTTP at `/mcp` when `MCP_ENABLED=true`.
+OmniMemory serves MCP over streamable HTTP at `/mcp` when `mcp.enabled: true` is set in `omnimemory.yaml`.
 Every request needs `Authorization: Bearer <credential>`: an OmniMemory API
 key (`omni_sk_...`) or an OIDC access token from your identity provider.
 

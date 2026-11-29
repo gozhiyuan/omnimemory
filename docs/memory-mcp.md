@@ -4,7 +4,7 @@ The optional stateless Streamable HTTP endpoint is `/mcp/` on the API, or
 `/api/mcp/` behind the home gateway. It uses the official MCP Python SDK and
 the same domain operations and authenticated owner as the REST API.
 
-Set `MCP_ENABLED=true` and restart the API. Authentication must remain enabled;
+Set `mcp.enabled: true` in `omnimemory.yaml` (or the `MCP_ENABLED=true` environment variable) and restart the API. Authentication must remain enabled;
 the shared development identity cannot be used through MCP. The default tool
 set is read-only. Supply an existing scoped bearer credential through a client
 that supports it; do not put credentials in URLs or prompts.
@@ -17,8 +17,8 @@ that supports it; do not put credentials in URLs or prompts.
 | `get_changes` | `memory:read` | Text changes and deletion tombstones only; not yet a unified media change feed |
 | `ingest_memory` | `memory:write` | Optional selected text capture; no media URL downloads, owner override, or Family sharing |
 
-To expose `ingest_memory`, independently set both `TEXT_CAPTURE_ENABLED=true`
-and `MCP_TEXT_CAPTURE_ENABLED=true`. A read-only key remains unable to write.
+To expose `ingest_memory`, independently set both `text.capture_enabled: true`
+and `mcp.text_capture_enabled: true`. A read-only key remains unable to write.
 Use the [text capture schema](selective-text-capture.md); the tool takes that
 schema in its `request` argument. Reuse the operation key after a timeout.
 The returned `ready` state means that committed text is searchable in Postgres,

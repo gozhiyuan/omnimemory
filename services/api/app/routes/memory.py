@@ -8,13 +8,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..auth import get_current_user_id
 from ..chat import build_query_plan_with_parsed, plan_retrieval
 from ..chat.query_understanding import plan_to_dict
 from ..config import get_settings
-from ..db.models import ProcessedContext
+from ..db.models import ProcessedContext, SourceItem
 from ..db.session import get_session
 from ..pipeline.utils import ensure_tz_aware
 from ..rag import retrieve_context_hits
@@ -236,13 +238,23 @@ async def get_memory_context(
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid context ID")
 
-    context = await session.get(ProcessedContext, context_uuid)
-    if not context or context.user_id != user_id:
+    context = (await session.execute(
+        select(ProcessedContext).where(ProcessedContext.id == context_uuid, readable(ProcessedContext, user_id))
+    )).scalar_one_or_none()
+    if not context:
         raise HTTPException(status_code=404, detail="Context not found")
 
     event_time = context.event_time_utc or context.created_at
     start_time = context.start_time_utc
     end_time = context.end_time_utc
+
+    source_ids = context.source_item_ids or []
+    if context.user_id != user_id and source_ids:
+        sources = await session.execute(select(SourceItem.id).where(
+            SourceItem.id.in_(source_ids), readable(SourceItem, user_id),
+        ))
+        visible_sources = set(sources.scalars())
+        source_ids = [value for value in source_ids if value in visible_sources]
 
     return MemoryContextDetail(
         context_id=str(context.id),
@@ -253,7 +265,7 @@ async def get_memory_context(
         start_time_utc=ensure_tz_aware(start_time).isoformat() if start_time else None,
         end_time_utc=ensure_tz_aware(end_time).isoformat() if end_time else None,
         is_episode=bool(context.is_episode),
-        source_item_ids=[str(value) for value in context.source_item_ids or []],
+        source_item_ids=[str(value) for value in source_ids],
     )
 
 

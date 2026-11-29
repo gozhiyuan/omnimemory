@@ -483,6 +483,36 @@ def _is_web_image(item: SourceItem) -> bool:
     return bool(inferred and inferred in WEB_IMAGE_TYPES)
 
 
+def _visible_storage_key(item: SourceItem, viewer_id: UUID, key: str) -> str:
+    """Keep legacy external URLs and their credentials with the source owner."""
+    if item.user_id != viewer_id and key.startswith(("http://", "https://")):
+        return ""
+    return key
+
+
+async def _legacy_google_tokens(
+    session: AsyncSession, viewer_id: UUID, items: list[SourceItem],
+) -> dict[UUID, str]:
+    connection_ids = {
+        item.connection_id for item in items
+        if item.user_id == viewer_id and item.connection_id
+        and item.storage_key.startswith(("http://", "https://"))
+    }
+    if not connection_ids:
+        return {}
+    rows = await session.execute(select(DataConnection).where(
+        DataConnection.id.in_(connection_ids),
+        DataConnection.user_id == viewer_id,
+        DataConnection.provider == "google_photos",
+    ))
+    tokens = {}
+    for connection in rows.scalars().all():
+        token = await get_valid_access_token(session, connection)
+        if token:
+            tokens[connection.id] = token
+    return tokens
+
+
 @router.get("/", response_model=list[TimelineDay])
 async def get_timeline(
     user_id: UUID = Depends(get_current_user_id),
@@ -613,6 +643,8 @@ async def get_timeline(
     storage = get_storage_provider()
 
     async def sign_url(storage_key: str) -> Optional[str]:
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             return storage_key
         try:
@@ -626,39 +658,13 @@ async def get_timeline(
 
     download_urls: dict[UUID, Optional[str]] = {}
     poster_urls: dict[UUID, Optional[str]] = {}
-    connections: dict[UUID, DataConnection] = {}
-    tokens: dict[UUID, str] = {}
-    all_items_by_id = dict(items_by_id)
-    all_items_by_id.update(highlight_items_by_id)
-    items_for_signing = list(all_items_by_id.values())
-    if items_for_signing:
-        connection_ids = [
-            getattr(item, "connection_id", None)
-            for item in items_for_signing
-            if getattr(item, "connection_id", None)
-        ]
-        if connection_ids:
-            conn_rows = await session.execute(select(DataConnection).where(DataConnection.id.in_(connection_ids)))
-            connections = {conn.id: conn for conn in conn_rows.scalars().all()}
-            http_connection_ids = {
-                item.connection_id
-                for item in items_for_signing
-                if item.connection_id
-                and item.storage_key
-                and item.storage_key.startswith(("http://", "https://"))
-            }
-            google_photos_connections = [
-                connections[conn_id]
-                for conn_id in http_connection_ids
-                if conn_id in connections and connections[conn_id].provider == "google_photos"
-            ]
-            for conn in google_photos_connections:
-                token = await get_valid_access_token(session, conn)
-                if token:
-                    tokens[conn.id] = token
+    all_items_by_id = {**items_by_id, **highlight_items_by_id}
+    tokens = await _legacy_google_tokens(session, user_id, list(all_items_by_id.values()))
 
     async def download_url_for(item: SourceItem, storage_override: Optional[str]) -> Optional[str]:
-        storage_key = storage_override or item.storage_key
+        storage_key = _visible_storage_key(item, user_id, storage_override or item.storage_key)
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             conn_id = getattr(item, "connection_id", None)
             token = tokens.get(conn_id) if conn_id else None
@@ -691,17 +697,17 @@ async def get_timeline(
         download_urls = {item.id: url for item, url in zip(items, signed_list)}
 
     poster_candidates = [
-        (item.id, keyframe_keys.get(item.id))
+        (item, keyframe_keys.get(item.id))
         for item in items
         if item.item_type == "video" and keyframe_keys.get(item.id)
     ]
     if poster_candidates:
         poster_signed = await asyncio.gather(
-            *(sign_url(key) for _, key in poster_candidates),
+            *(sign_url(_visible_storage_key(item, user_id, key)) for item, key in poster_candidates),
             return_exceptions=False,
         )
         poster_urls = {
-            item_id: url for (item_id, _), url in zip(poster_candidates, poster_signed)
+            item.id: url for (item, _), url in zip(poster_candidates, poster_signed)
         }
 
     async def build_thumbnail(item: SourceItem) -> Optional[str]:
@@ -715,7 +721,7 @@ async def get_timeline(
         if item.item_type == "video":
             key = keyframe_keys.get(item.id)
             if key:
-                return await sign_url(key)
+                return await sign_url(_visible_storage_key(item, user_id, key))
         return None
 
     highlight_thumbnails: dict[UUID, Optional[str]] = {}
@@ -891,7 +897,7 @@ async def get_timeline(
                         captured_at=(item.event_time_utc or item.captured_at or item.created_at).isoformat(),
                         processed=item.processing_status == "completed",
                         processing_status=item.processing_status,
-                        storage_key=item.storage_key,
+                        storage_key=_visible_storage_key(item, user_id, item.storage_key),
                         content_type=item.content_type,
                         original_filename=item.original_filename,
                         caption=context_summaries.get(item.id) or captions.get(item.id),
@@ -1232,31 +1238,11 @@ async def get_timeline_items(
     settings = get_settings()
     storage = get_storage_provider()
 
-    connections: dict[UUID, DataConnection] = {}
-    tokens: dict[UUID, str] = {}
-    if items:
-        connection_ids = [getattr(item, "connection_id", None) for item in items if getattr(item, "connection_id", None)]
-        if connection_ids:
-            conn_rows = await session.execute(select(DataConnection).where(DataConnection.id.in_(connection_ids)))
-            connections = {conn.id: conn for conn in conn_rows.scalars().all()}
-            http_connection_ids = {
-                item.connection_id
-                for item in items
-                if item.connection_id
-                and item.storage_key
-                and item.storage_key.startswith(("http://", "https://"))
-            }
-            google_photos_connections = [
-                connections[conn_id]
-                for conn_id in http_connection_ids
-                if conn_id in connections and connections[conn_id].provider == "google_photos"
-            ]
-            for conn in google_photos_connections:
-                token = await get_valid_access_token(session, conn)
-                if token:
-                    tokens[conn.id] = token
+    tokens = await _legacy_google_tokens(session, user_id, items)
 
     async def sign_url(storage_key: str) -> Optional[str]:
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             return storage_key
         try:
@@ -1269,7 +1255,9 @@ async def get_timeline_items(
         return signed.get("url") if signed else None
 
     async def download_url_for(item: SourceItem, storage_override: Optional[str]) -> Optional[str]:
-        storage_key = storage_override or item.storage_key
+        storage_key = _visible_storage_key(item, user_id, storage_override or item.storage_key)
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             conn_id = getattr(item, "connection_id", None)
             token = tokens.get(conn_id) if conn_id else None
@@ -1304,17 +1292,17 @@ async def get_timeline_items(
 
     poster_urls: dict[UUID, Optional[str]] = {}
     poster_candidates = [
-        (item.id, keyframe_keys.get(item.id))
+        (item, keyframe_keys.get(item.id))
         for item in items
         if item.item_type == "video" and keyframe_keys.get(item.id)
     ]
     if poster_candidates:
         poster_signed = await asyncio.gather(
-            *(sign_url(key) for _, key in poster_candidates),
+            *(sign_url(_visible_storage_key(item, user_id, key)) for item, key in poster_candidates),
             return_exceptions=False,
         )
         poster_urls = {
-            item_id: url for (item_id, _), url in zip(poster_candidates, poster_signed)
+            item.id: url for (item, _), url in zip(poster_candidates, poster_signed)
         }
 
     return TimelineItemsPage(
@@ -1325,7 +1313,7 @@ async def get_timeline_items(
                 captured_at=(item.event_time_utc or item.captured_at or item.created_at).isoformat(),
                 processed=item.processing_status == "completed",
                 processing_status=item.processing_status,
-                storage_key=item.storage_key,
+                storage_key=_visible_storage_key(item, user_id, item.storage_key),
                 content_type=item.content_type,
                 original_filename=item.original_filename,
                 caption=context_summaries.get(item.id) or captions.get(item.id),
@@ -1346,14 +1334,19 @@ async def get_timeline_item_detail(
     user_id: UUID = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session),
 ) -> TimelineItemDetail:
-    item = await session.get(SourceItem, item_id)
-    if not item or item.user_id != user_id:
+    # Readable, not owned: household members open items shared with them.
+    item = (await session.execute(
+        select(SourceItem).where(SourceItem.id == item_id, readable(SourceItem, user_id))
+    )).scalar_one_or_none()
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
     settings = get_settings()
     storage = get_storage_provider()
 
     async def sign_url(storage_key: str) -> Optional[str]:
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             return storage_key
         try:
@@ -1366,19 +1359,16 @@ async def get_timeline_item_detail(
         return signed.get("url") if signed else None
 
     download_url: Optional[str] = None
-    storage_key = item.storage_key
+    storage_key = _visible_storage_key(item, user_id, item.storage_key)
     if storage_key.startswith(("http://", "https://")):
-        token = None
-        if item.connection_id:
-            connection = await session.get(DataConnection, item.connection_id)
-            if connection and connection.provider == "google_photos":
-                token = await get_valid_access_token(session, connection)
+        tokens = await _legacy_google_tokens(session, user_id, [item])
+        token = tokens.get(item.connection_id)
         if token:
             sep = "&" if "?" in storage_key else "?"
             download_url = f"{storage_key}{sep}access_token={token}"
         else:
             download_url = storage_key
-    else:
+    elif storage_key:
         download_url = await sign_url(storage_key)
 
     if item.item_type == "photo" and not _is_web_image(item):
@@ -1396,7 +1386,7 @@ async def get_timeline_item_detail(
         if isinstance(preview_payload, dict):
             preview_key = preview_payload.get("storage_key")
             if preview_payload.get("status") == "ok" and preview_key:
-                preview_url = await sign_url(preview_key)
+                preview_url = await sign_url(_visible_storage_key(item, user_id, preview_key))
                 if preview_url:
                     download_url = preview_url
 
@@ -1415,12 +1405,12 @@ async def get_timeline_item_detail(
     if isinstance(keyframe_payload, dict):
         poster = keyframe_payload.get("poster")
         if isinstance(poster, dict) and poster.get("storage_key"):
-            poster_url = await sign_url(poster["storage_key"])
+            poster_url = await sign_url(_visible_storage_key(item, user_id, poster["storage_key"]))
         elif keyframe_payload.get("frames"):
             frames = keyframe_payload.get("frames") or []
             first = frames[0] if frames else None
             if isinstance(first, dict) and first.get("storage_key"):
-                poster_url = await sign_url(first["storage_key"])
+                poster_url = await sign_url(_visible_storage_key(item, user_id, first["storage_key"]))
 
     caption = None
     caption_stmt = select(ProcessedContent.data).where(
@@ -1481,7 +1471,7 @@ async def get_timeline_item_detail(
     transcript_payload = transcript_artifact.payload if transcript_artifact else None
     if isinstance(transcript_payload, dict):
         storage_key = transcript_payload.get("storage_key")
-        if storage_key:
+        if storage_key and _visible_storage_key(item, user_id, storage_key):
             try:
                 raw = await asyncio.to_thread(storage.fetch, storage_key)
                 transcript_payload = json.loads(raw.decode("utf-8"))
@@ -1509,7 +1499,7 @@ async def get_timeline_item_detail(
         captured_at=(item.event_time_utc or item.captured_at or item.created_at).isoformat(),
         processed=item.processing_status == "completed",
         processing_status=item.processing_status,
-        storage_key=item.storage_key,
+        storage_key=_visible_storage_key(item, user_id, item.storage_key),
         content_type=item.content_type,
         original_filename=item.original_filename,
         caption=caption,
@@ -1566,6 +1556,8 @@ async def get_timeline_episode_detail(
     storage = get_storage_provider()
 
     async def sign_url(storage_key: str) -> Optional[str]:
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             return storage_key
         try:
@@ -1579,7 +1571,7 @@ async def get_timeline_episode_detail(
 
     items: list[SourceItem] = []
     if source_item_ids:
-        item_stmt = select(SourceItem).where(SourceItem.id.in_(source_item_ids))
+        item_stmt = select(SourceItem).where(SourceItem.id.in_(source_item_ids), readable(SourceItem, user_id))
         item_rows = await session.execute(item_stmt)
         items = list(item_rows.scalars().all())
 
@@ -1619,38 +1611,18 @@ async def get_timeline_episode_detail(
                 if isinstance(first, dict) and first.get("storage_key"):
                     keyframe_keys[row.source_item_id] = first["storage_key"]
 
-    connections: dict[UUID, DataConnection] = {}
-    tokens: dict[UUID, str] = {}
-    if items:
-        connection_ids = [getattr(item, "connection_id", None) for item in items if getattr(item, "connection_id", None)]
-        if connection_ids:
-            conn_rows = await session.execute(select(DataConnection).where(DataConnection.id.in_(connection_ids)))
-            connections = {conn.id: conn for conn in conn_rows.scalars().all()}
-            http_connection_ids = {
-                item.connection_id
-                for item in items
-                if item.connection_id
-                and item.storage_key
-                and item.storage_key.startswith(("http://", "https://"))
-            }
-            google_photos_connections = [
-                connections[conn_id]
-                for conn_id in http_connection_ids
-                if conn_id in connections and connections[conn_id].provider == "google_photos"
-            ]
-            for conn in google_photos_connections:
-                token = await get_valid_access_token(session, conn)
-                if token:
-                    tokens[conn.id] = token
+    tokens = await _legacy_google_tokens(session, user_id, items)
 
     async def download_url_for(item: SourceItem) -> Optional[str]:
         if item.item_type == "photo" and not _is_web_image(item):
             preview_key = preview_keys.get(item.id)
             if preview_key:
-                preview_url = await sign_url(preview_key)
+                preview_url = await sign_url(_visible_storage_key(item, user_id, preview_key))
                 if preview_url:
                     return preview_url
-        storage_key = item.storage_key
+        storage_key = _visible_storage_key(item, user_id, item.storage_key)
+        if not storage_key:
+            return None
         if storage_key.startswith("http://") or storage_key.startswith("https://"):
             conn_id = getattr(item, "connection_id", None)
             token = tokens.get(conn_id) if conn_id else None
@@ -1665,13 +1637,15 @@ async def get_timeline_episode_detail(
         download_urls = {item.id: url for item, url in zip(items, signed_list)}
 
     poster_candidates = [
-        (item.id, keyframe_keys.get(item.id))
+        (item, keyframe_keys.get(item.id))
         for item in items
         if item.item_type == "video" and keyframe_keys.get(item.id)
     ]
     if poster_candidates:
-        poster_signed = await asyncio.gather(*(sign_url(key) for _, key in poster_candidates))
-        poster_urls = {item_id: url for (item_id, _), url in zip(poster_candidates, poster_signed)}
+        poster_signed = await asyncio.gather(
+            *(sign_url(_visible_storage_key(item, user_id, key)) for item, key in poster_candidates)
+        )
+        poster_urls = {item.id: url for (item, _), url in zip(poster_candidates, poster_signed)}
 
     contexts = [
         TimelineContext(
@@ -1693,7 +1667,7 @@ async def get_timeline_episode_detail(
             captured_at=(item.event_time_utc or item.captured_at or item.created_at).isoformat(),
             processed=item.processing_status == "completed",
             processing_status=item.processing_status,
-            storage_key=item.storage_key,
+            storage_key=_visible_storage_key(item, user_id, item.storage_key),
             content_type=item.content_type,
             original_filename=item.original_filename,
             caption=None,
@@ -1703,6 +1677,7 @@ async def get_timeline_episode_detail(
         for item in items
     ]
 
+    visible_sources = {item.id for item in items}
     return TimelineEpisodeDetail(
         episode_id=episode_id,
         title=primary.title,
@@ -1710,7 +1685,10 @@ async def get_timeline_episode_detail(
         context_type=primary.context_type,
         start_time_utc=start_time.isoformat(),
         end_time_utc=end_time.isoformat(),
-        source_item_ids=[str(value) for value in source_item_ids],
+        source_item_ids=[
+            str(value) for value in source_item_ids
+            if primary.user_id == user_id or value in visible_sources
+        ],
         contexts=contexts,
         items=item_payloads,
     )

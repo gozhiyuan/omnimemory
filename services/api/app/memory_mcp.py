@@ -27,6 +27,7 @@ from .auth import AuthUser, get_current_user, require_scope
 from .config import Settings, get_settings
 from .db.session import get_sessionmaker
 from .db.models import SourceItem
+from .evidence import build_day_bundle
 from .routes import memory, text_memories
 
 
@@ -107,44 +108,14 @@ def create_memory_mcp(settings: Settings) -> FastMCP:
 
     @server.tool(annotations=read)
     async def get_day_context(day: date, ctx: Context, timezone_name: str = "America/Los_Angeles") -> dict:
-        """Return a bounded evidence packet for a local day; coverage is partial, not a finished diary."""
+        """Evidence bundle for a local day with coverage and a change cursor; not a finished diary."""
         user = _user(ctx, "memory:read")
         try:
-            tz = ZoneInfo(timezone_name)
+            ZoneInfo(timezone_name)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ToolError("Use a valid IANA time zone.") from exc
-        start = datetime.combine(day, time.min, tzinfo=tz)
-        end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
-        start_utc, end_utc = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
         async with get_sessionmaker()() as session:
-            text = await text_memories.search_text_memories(
-                text_memories.TextMemorySearchRequest(
-                    query="", limit=50, occurred_after=start_utc,
-                    occurred_before=end_utc - timedelta(microseconds=1),
-                ), user=user, session=session,
-            )
-            event_time = func.coalesce(SourceItem.event_time_utc, SourceItem.captured_at)
-            rows = (await session.execute(select(SourceItem).where(
-                readable(SourceItem, user.id), event_time >= start_utc, event_time < end_utc,
-            ).order_by(event_time, SourceItem.id).limit(201))).scalars().all()
-            media = [{
-                "source_item_id": str(item.id), "item_type": item.item_type,
-                "event_time": (item.event_time_utc or item.captured_at).isoformat(),
-                "event_time_source": item.event_time_source,
-                "processing_status": item.processing_status,
-            } for item in rows[:200]]
-        return {
-            "day": day.isoformat(), "timezone": timezone_name,
-            "as_of": datetime.now(timezone.utc).isoformat(),
-            "text": text.model_dump(mode="json"), "media": media,
-            "range": {"start_inclusive": start_utc.isoformat(), "end_exclusive": end_utc.isoformat()},
-            "coverage": {
-                "complete": False,
-                "notes": "Only uploaded records with known event times are included. Text is limited to 50 and media to 200; no whole-day or chat-history completeness is claimed.",
-                "media_has_more": len(rows) > 200,
-            },
-            "purpose": "evidence_packet",
-        }
+            return await build_day_bundle(session, user.id, day, timezone_name)
 
     @server.tool(annotations=read)
     async def get_changes(ctx: Context, after: int = 0, limit: int = 50) -> dict:

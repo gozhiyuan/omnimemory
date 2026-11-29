@@ -21,7 +21,7 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote
@@ -32,8 +32,11 @@ from sqlalchemy import delete, func, select, text
 from .access import writable
 from .changes import record_change
 from .db.change_models import MemoryChange
-from .db.models import DerivedArtifact, ProcessedContext, SourceItem
+from .db.models import DailySummary, DerivedArtifact, MemoryEdge, ProcessedContext, SourceItem, User
 from .db.text_memory_models import TextMemory, TextMemoryRevision
+from .db.migrator import run_migrations
+from .db.forgetting_models import ImportTombstone
+from .forgetting import remember_forgotten
 
 FORMAT_VERSION = 1
 CHUNK = 1024 * 1024
@@ -99,6 +102,14 @@ def _list_objects(store) -> Iterable[dict[str, Any]]:
         yield from page.get("Contents", [])
 
 
+def _object_inventory(store) -> dict[str, tuple[int, str]]:
+    return {entry["Key"]: (entry["Size"], entry["ETag"]) for entry in _list_objects(store)}
+
+
+async def _has_table(session, name: str) -> bool:
+    return (await session.execute(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": name})).scalar_one()
+
+
 async def _counts(factory) -> dict[str, int]:
     async with factory() as session:
         counts = {}
@@ -118,10 +129,11 @@ async def create_backup(dest_root: Path, database: DatabaseTarget, store, factor
                         run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     dest = Path(dest_root) / f"omnimemory-{stamp}"
-    dest.mkdir(parents=True, exist_ok=False)
+    dest.mkdir(mode=0o700, parents=True, exist_ok=False)
     partial = dest / ".incomplete"
     partial.touch()
 
+    inventory = _object_inventory(store)
     dump = dest / "database.dump"
     command, env = database.command("pg_dump", "--format=custom", "--no-owner", "--no-privileges")
     with dump.open("wb") as handle:
@@ -131,25 +143,37 @@ async def create_backup(dest_root: Path, database: DatabaseTarget, store, factor
 
     objects_root = dest / "objects"
     objects = []
-    for entry in _list_objects(store):
-        key = entry["Key"]
+    for key, (expected_size, _) in inventory.items():
         path = _safe_object_path(objects_root, key)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(store.fetch(key))
-        objects.append({"key": key, "size": path.stat().st_size, "sha256": _sha256(path)})
+        size = path.stat().st_size
+        if size != expected_size:
+            raise BackupError("Stored object size changed during backup")
+        objects.append({"key": key, "size": size, "sha256": _sha256(path)})
+    if _object_inventory(store) != inventory:
+        raise BackupError("Object storage changed during backup. Pause all writers and retry.")
 
     tombstones = dest / "tombstones.jsonl"
     async with factory() as session:
-        rows = await session.execute(
-            select(MemoryChange.resource_type, MemoryChange.resource_id, MemoryChange.user_id, MemoryChange.changed_at)
-            .where(MemoryChange.kind == "deleted").order_by(MemoryChange.change_id)
-        )
         with tombstones.open("w") as handle:
-            for resource_type, resource_id, user_id, changed_at in rows:
-                handle.write(json.dumps({
-                    "resource_type": resource_type, "resource_id": str(resource_id),
-                    "user_id": str(user_id), "deleted_at": changed_at.isoformat(),
-                }) + "\n")
+            if await _has_table(session, "memory_changes"):
+                rows = await session.execute(
+                    select(MemoryChange.resource_type, MemoryChange.resource_id, MemoryChange.user_id, MemoryChange.changed_at)
+                    .where(MemoryChange.kind == "deleted").order_by(MemoryChange.change_id)
+                )
+                for resource_type, resource_id, user_id, changed_at in rows:
+                    handle.write(json.dumps({
+                        "resource_type": resource_type, "resource_id": str(resource_id),
+                        "user_id": str(user_id), "deleted_at": changed_at.isoformat(),
+                    }) + "\n")
+            if await _has_table(session, "import_tombstones"):
+                rows = await session.execute(select(ImportTombstone))
+                for row in rows.scalars():
+                    handle.write(json.dumps({
+                        "resource_type": "import_tombstone", "user_id": str(row.user_id),
+                        "provider": row.provider, "external_id": row.external_id,
+                    }) + "\n")
 
     counts = await _counts(factory)
     counts["objects"] = len(objects)
@@ -163,14 +187,14 @@ async def create_backup(dest_root: Path, database: DatabaseTarget, store, factor
         "notes": "Vector indexes are rebuilt after restore, not backed up.",
     }
     (dest / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    verify_backup(dest, _creating=True)
     partial.unlink()
-    verify_backup(dest)
     return dest
 
 
-def verify_backup(backup_dir: Path) -> dict[str, Any]:
+def verify_backup(backup_dir: Path, *, _creating: bool = False) -> dict[str, Any]:
     backup_dir = Path(backup_dir)
-    if (backup_dir / ".incomplete").exists():
+    if not _creating and (backup_dir / ".incomplete").exists():
         raise BackupError("Backup did not finish")
     try:
         manifest = json.loads((backup_dir / "manifest.json").read_text())
@@ -208,7 +232,8 @@ def _read_tombstones(paths: Iterable[Path]) -> list[dict[str, str]]:
         for line in Path(path).read_text().splitlines():
             if line.strip():
                 entry = json.loads(line)
-                marker = (entry["resource_type"], entry["resource_id"])
+                marker = (entry["resource_type"], entry["user_id"], entry.get("resource_id"),
+                          entry.get("provider"), entry.get("external_id"))
                 if marker not in seen:
                     seen.add(marker)
                     result.append(entry)
@@ -219,19 +244,41 @@ async def _apply_tombstones(factory, store, tombstones: list[dict[str, str]]) ->
     applied = 0
     async with factory() as session:
         for entry in tombstones:
-            resource_id = UUID(entry["resource_id"])
             kind = entry["resource_type"]
+            owner = UUID(entry["user_id"])
+            if kind == "import_tombstone":
+                if await session.get(User, owner) is not None:
+                    await remember_forgotten(session, owner, entry["provider"], entry["external_id"])
+                continue
+            resource_id = UUID(entry["resource_id"])
             if kind == "source_item":
                 item = await session.get(SourceItem, resource_id)
                 if item is None:
                     continue
-                keys = [item.storage_key]
-                artifacts = await session.execute(select(DerivedArtifact.storage_key).where(
-                    DerivedArtifact.source_item_id == item.id, DerivedArtifact.storage_key.is_not(None)))
-                keys += [key for key in artifacts.scalars().all() if key]
-                await session.execute(delete(ProcessedContext).where(
-                    writable(ProcessedContext, item.user_id),
-                    ProcessedContext.source_item_ids == [item.id]))
+                if item.user_id != owner:
+                    raise BackupError("Deletion record owner does not match the restored item")
+                await remember_forgotten(session, owner, item.provider, item.external_id)
+                artifacts = (await session.execute(select(DerivedArtifact).where(
+                    DerivedArtifact.source_item_id == item.id,
+                ))).scalars().all()
+                keys = {item.storage_key}
+                for artifact in artifacts:
+                    keys.add(artifact.storage_key)
+                    payload = artifact.payload or {}
+                    keys.add(payload.get("storage_key"))
+                    for preview in [payload.get("poster"), *(payload.get("frames") or [])]:
+                        if isinstance(preview, dict):
+                            keys.add(preview.get("storage_key"))
+                contexts = (await session.execute(select(ProcessedContext).where(
+                    writable(ProcessedContext, owner),
+                    ProcessedContext.source_item_ids.contains([item.id]),
+                ))).scalars().all()
+                await session.execute(delete(MemoryEdge).where(
+                    MemoryEdge.user_id == owner, MemoryEdge.source_item_id == item.id,
+                ))
+                for context in contexts:
+                    await _delete_context(session, context)
+                    await record_change(session, owner, "processed_context", context.id, "deleted")
                 await session.delete(item)
                 for key in keys:
                     if key and not key.startswith(("http://", "https://")):
@@ -240,6 +287,8 @@ async def _apply_tombstones(factory, store, tombstones: list[dict[str, str]]) ->
                 memory = await session.get(TextMemory, resource_id)
                 if memory is None or memory.deleted_at is not None:
                     continue
+                if memory.user_id != owner:
+                    raise BackupError("Deletion record owner does not match the restored memory")
                 memory.original_content = memory.content = ""
                 memory.provenance, memory.occurred_at = {}, None
                 memory.deleted_at = memory.updated_at = datetime.now(UTC)
@@ -250,13 +299,31 @@ async def _apply_tombstones(factory, store, tombstones: list[dict[str, str]]) ->
                 context = await session.get(ProcessedContext, resource_id)
                 if context is None:
                     continue
-                await session.delete(context)
+                if context.user_id != owner:
+                    raise BackupError("Deletion record owner does not match the restored context")
+                await _delete_context(session, context)
             else:
                 continue
-            await record_change(session, UUID(entry["user_id"]), kind, resource_id, "deleted")
+            await record_change(session, owner, kind, resource_id, "deleted")
             applied += 1
         await session.commit()
     return applied
+
+
+async def _delete_context(session, context: ProcessedContext) -> None:
+    if context.context_type == "daily_summary":
+        summary_date = (context.processor_versions or {}).get("daily_summary_date")
+        try:
+            day = date.fromisoformat(summary_date) if summary_date else context.event_time_utc.date()
+        except (TypeError, ValueError):
+            day = context.event_time_utc.date()
+        await session.execute(delete(DailySummary).where(
+            DailySummary.user_id == context.user_id, DailySummary.summary_date == day,
+        ))
+    await session.execute(delete(MemoryEdge).where(
+        MemoryEdge.user_id == context.user_id, MemoryEdge.source_context_id == context.id,
+    ))
+    await session.delete(context)
 
 
 async def restore_backup(backup_dir: Path, database: DatabaseTarget, store, factory, *,
@@ -269,20 +336,21 @@ async def restore_backup(backup_dir: Path, database: DatabaseTarget, store, fact
     if not _bucket_is_empty(store):
         raise BackupError("Restore target bucket is not empty")
 
-    command, env = database.command("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error")
+    tombstones = _read_tombstones([backup_dir / "tombstones.jsonl", *reconcile_with])
+    command, env = database.command("pg_restore", "--no-owner", "--no-privileges", "--single-transaction", "--exit-on-error")
     with (backup_dir / "database.dump").open("rb") as handle:
         result = run(command, stdin=handle, stderr=subprocess.PIPE, env=env, check=False)
     if result.returncode != 0:
         raise BackupError(f"pg_restore failed: {result.stderr.decode(errors='replace')[:500]}")
+
+    await run_migrations(factory.kw["bind"])
 
     for entry in manifest["objects"]:
         path = _safe_object_path(backup_dir / "objects", entry["key"])
         store.store(entry["key"], path.read_bytes(), "application/octet-stream")
 
     # Apply this backup's own tombstones too: deleted objects never return.
-    reconciled = await _apply_tombstones(
-        factory, store, _read_tombstones([backup_dir / "tombstones.jsonl", *reconcile_with])
-    )
+    reconciled = await _apply_tombstones(factory, store, tombstones)
     counts = await _counts(factory)
     return {
         "restored_objects": len(manifest["objects"]),

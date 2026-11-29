@@ -149,8 +149,12 @@ async def test_failures_back_off_then_stop_and_duplicates_are_ignored(database, 
         await session.commit()
     for expected in ("queued", "failed"):
         async with database() as session:
-            assert await jobs.start_job(session, job.id) is not None
-            await jobs.finish_job(session, job.id, error="model timeout")
+            pending = await session.get(ProcessingJob, job.id)
+            pending.next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+            attempt = await jobs.start_job(session, job.id)
+            assert attempt is not None
+            await jobs.finish_job(session, job.id, attempt.attempts, error="model timeout")
         stored = await _job(database, job.id)
         assert stored.status == expected
         if expected == "queued":
@@ -162,9 +166,42 @@ async def test_failures_back_off_then_stop_and_duplicates_are_ignored(database, 
     async with database() as session:
         done = await jobs.enqueue_item_job(session, owner, item_id, {"item_id": str(item_id)})
         await session.commit()
-        await jobs.start_job(session, done.id)
-        await jobs.finish_job(session, done.id)
+        attempt = await jobs.start_job(session, done.id)
+        await jobs.finish_job(session, done.id, attempt.attempts)
         assert await jobs.start_job(session, done.id) is None
+
+
+async def test_recovery_fences_stale_workers_and_stops_after_attempt_limit(database):
+    owner, item_id = await _item(database)
+    async with database() as session:
+        job = await jobs.enqueue_item_job(session, owner, item_id, {}, max_attempts=2)
+        await session.commit()
+        job_id = job.id
+        first = await jobs.start_job(session, job_id)
+        assert first.attempts == 1
+        first.heartbeat_at = datetime.now(UTC) - timedelta(hours=2)
+        await session.commit()
+        await jobs.require_lease(session, job_id, 1)
+        async with database() as recovery:
+            assert await jobs.recover_stale(recovery) == 0
+        await session.rollback()
+    async with database() as recovery:
+        assert await jobs.recover_stale(recovery) == 1
+        second = await jobs.start_job(recovery, job_id)
+        assert second.attempts == 2
+        second.heartbeat_at = datetime.now(UTC) - timedelta(hours=2)
+        await recovery.commit()
+    async with database() as stale_worker:
+        with pytest.raises(jobs.LostJobLease):
+            await jobs.checkpoint(stale_worker, job_id, 1, "caption")
+        with pytest.raises(jobs.LostJobLease):
+            await jobs.finish_job(stale_worker, job_id, 1)
+    async with database() as recovery:
+        assert await jobs.recover_stale(recovery) == 1
+        assert await jobs.start_job(recovery, job_id) is None
+    failed = await _job(database, job_id)
+    assert failed.status == "failed" and failed.attempts == 2
+    assert "attempt limit" in failed.last_error
 
 
 async def test_worker_records_step_checkpoints_and_completion(database, broker, monkeypatch):
@@ -173,7 +210,7 @@ async def test_worker_records_step_checkpoints_and_completion(database, broker, 
         job = await jobs.enqueue_item_job(session, owner, item_id, {"item_id": str(item_id)})
         await session.commit()
 
-    async def fake_pipeline(session, item, payload, on_step_done=None):
+    async def fake_pipeline(session, item, payload, on_step_done=None, on_step_start=None):
         for name in ("fetch_blob", "caption"):
             await on_step_done(name)
 

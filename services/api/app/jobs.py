@@ -5,7 +5,7 @@ Lifecycle: ``queued`` -> ``dispatched`` (message sent) -> ``running`` ->
 The dispatcher (beat, every 30 s) re-sends queued work, re-sends dispatched
 work whose message was apparently lost, and re-queues running work whose
 worker stopped heart-beating. Paid pipeline stages already reuse stored
-artifacts by input fingerprint, so re-running a job does not pay twice.
+artifacts by input fingerprint. An interrupted provider request can still be billed.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID
 
 from loguru import logger
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .celery_app import celery_app
@@ -85,15 +85,24 @@ async def dispatch_jobs(session: AsyncSession, job_ids: list[UUID]) -> int:
 
 
 async def recover_stale(session: AsyncSession) -> int:
-    """Re-queue running jobs whose worker stopped heart-beating."""
-    result = await session.execute(
-        update(ProcessingJob)
-        .where(ProcessingJob.status == "running", ProcessingJob.heartbeat_at < _now() - HEARTBEAT_TIMEOUT)
-        .values(status="queued", next_attempt_at=_now(), updated_at=_now(),
-                last_error="worker stopped responding; re-queued")
+    """Recover expired attempts, skipping active transactions that hold a lease."""
+    now = _now()
+    rows = await session.execute(
+        select(ProcessingJob)
+        .where(ProcessingJob.status == "running", ProcessingJob.heartbeat_at < now - HEARTBEAT_TIMEOUT)
+        .with_for_update(skip_locked=True)
     )
+    jobs = rows.scalars().all()
+    for job in jobs:
+        job.updated_at = now
+        if job.attempts >= job.max_attempts:
+            job.status, job.finished_at = "failed", now
+            job.last_error = "worker stopped responding; attempt limit reached"
+        else:
+            job.status, job.next_attempt_at = "queued", now
+            job.last_error = "worker stopped responding; re-queued"
     await session.commit()
-    return result.rowcount or 0
+    return len(jobs)
 
 
 async def dispatch_pending(session: AsyncSession, limit: int = 100) -> int:
@@ -120,9 +129,14 @@ async def dispatch_pending(session: AsyncSession, limit: int = 100) -> int:
 async def start_job(session: AsyncSession, job_id: UUID) -> ProcessingJob | None:
     """Claim a job for this worker; None if it is finished or claimed elsewhere."""
     job = (await session.execute(
-        select(ProcessingJob).where(ProcessingJob.id == job_id).with_for_update(skip_locked=True)
+        select(ProcessingJob).where(
+            ProcessingJob.id == job_id, ProcessingJob.status.in_(("queued", "dispatched")),
+        ).with_for_update()
     )).scalar_one_or_none()
-    if job is None or job.status not in ("queued", "dispatched"):
+    if (
+        job is None or job.attempts >= job.max_attempts
+        or (job.status == "queued" and job.next_attempt_at > _now())
+    ):
         await session.rollback()
         return None
     now = _now()
@@ -132,11 +146,27 @@ async def start_job(session: AsyncSession, job_id: UUID) -> ProcessingJob | None
     return job
 
 
-async def checkpoint(session: AsyncSession, job_id: UUID, step_name: str) -> None:
-    """Record a completed stage and refresh the heartbeat (caller commits)."""
-    job = await session.get(ProcessingJob, job_id)
+class LostJobLease(RuntimeError):
+    """This attempt can no longer write job or source state."""
+
+
+async def require_lease(session: AsyncSession, job_id: UUID, attempt: int) -> ProcessingJob:
+    """Fence writes and hold the job row for the duration of a pipeline stage."""
+    job = (await session.execute(
+        select(ProcessingJob).where(
+            ProcessingJob.id == job_id,
+            ProcessingJob.status == "running",
+            ProcessingJob.attempts == attempt,
+        ).with_for_update().execution_options(populate_existing=True)
+    )).scalar_one_or_none()
     if job is None:
-        return
+        raise LostJobLease(f"Job {job_id} attempt {attempt} is no longer active")
+    return job
+
+
+async def checkpoint(session: AsyncSession, job_id: UUID, attempt: int, step_name: str) -> None:
+    """Record a completed stage and refresh the heartbeat in the stage transaction."""
+    job = await require_lease(session, job_id, attempt)
     done = list((job.checkpoint or {}).get("completed_steps") or [])
     if step_name not in done:
         done.append(step_name)
@@ -144,10 +174,10 @@ async def checkpoint(session: AsyncSession, job_id: UUID, step_name: str) -> Non
     job.heartbeat_at = job.updated_at = _now()
 
 
-async def finish_job(session: AsyncSession, job_id: UUID, *, error: str | None = None) -> ProcessingJob | None:
-    job = await session.get(ProcessingJob, job_id)
-    if job is None:
-        return None
+async def finish_job(
+    session: AsyncSession, job_id: UUID, attempt: int, *, error: str | None = None,
+) -> ProcessingJob:
+    job = await require_lease(session, job_id, attempt)
     now = _now()
     job.updated_at = now
     if error is None:

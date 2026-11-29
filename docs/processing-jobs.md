@@ -15,9 +15,11 @@ exponential backoff (30 s doubling, capped at 1 h) until `max_attempts`
   down, the job stays `queued`.
 - The `jobs.dispatch` beat task (every 30 s) sends ready queued jobs, re-sends
   `dispatched` jobs older than 30 minutes (lost message), and re-queues
-  `running` jobs whose heartbeat is older than 30 minutes (crashed worker).
+  abandoned `running` jobs whose heartbeat is older than 30 minutes. It marks
+  stale jobs that have used all their attempts as `failed`.
 - Each completed pipeline step is recorded in `checkpoint.completed_steps` and
-  refreshes the heartbeat.
+  refreshes the heartbeat. Each step holds the current attempt's lease while
+  writing results. A worker that loses its lease stops processing that attempt.
 - Workers acknowledge messages late. A redelivered job that already finished,
   or is claimed by another worker, is skipped.
 - At most one active job exists per item.
@@ -27,6 +29,7 @@ exponential backoff (30 s doubling, capped at 1 h) until `max_attempts`
 Re-running a job does not repeat paid model calls whose inputs are unchanged:
 OCR, VLM, media chunk analysis (including transcription), geocoding, and
 embeddings reuse stored artifacts keyed by input fingerprint.
+An interrupted call can be billed again if its artifact was never committed.
 
 ## API
 

@@ -32,11 +32,41 @@ async function preflight(root: string, envFile: string): Promise<boolean> {
   return true;
 }
 
+const writerServices = ["gateway", "api", "worker", "beat"];
+
+async function runningWriters(root: string, compose: string[]): Promise<string[]> {
+  const result = await execa("docker", [...compose, "ps", "--status", "running", "--services"], { cwd: root });
+  const running = new Set(result.stdout.split(/\s+/));
+  return writerServices.filter((service) => running.has(service));
+}
+
+async function offlineBackup(
+  root: string, compose: string[], { allowSameDisk = false, resumeOnSuccess = true } = {},
+): Promise<number> {
+  // Build only the operator image first so the new backup command can read the old database.
+  if (await run([...compose, "--profile", "ops", "build", "backup"], root) !== 0) return 1;
+  const running = await runningWriters(root, compose);
+  let backupCode = 1;
+  let restartCode = 0;
+  try {
+    if (!running.length || await run([...compose, "stop", ...running], root) === 0) {
+      const args = [...compose, "--profile", "ops", "run", "--rm", "backup", "create",
+        "--offline", "--media-dir", "/media-check"];
+      if (allowSameDisk) args.push("--allow-same-disk");
+      backupCode = await run(args, root);
+    }
+  } finally {
+    if (running.length && (backupCode !== 0 || resumeOnSuccess)) {
+      restartCode = await run([...compose, "start", ...running], root);
+    }
+  }
+  return backupCode || restartCode;
+}
+
 export async function homeBackup(options: HomeOptions & { allowSameDisk?: boolean }): Promise<void> {
-  const { root, compose } = context(options);
-  const args = [...compose, "--profile", "ops", "run", "--rm", "backup", "create", "--media-dir", "/media-check"];
-  if (options.allowSameDisk) args.push("--allow-same-disk");
-  process.exit(await run(args, root));
+  const { root, envFile, compose } = context(options);
+  if (!(await preflight(root, envFile))) process.exit(1);
+  process.exit(await offlineBackup(root, compose, { allowSameDisk: options.allowSameDisk }));
 }
 
 export async function homeVerify(path: string, options: HomeOptions): Promise<void> {
@@ -45,14 +75,22 @@ export async function homeVerify(path: string, options: HomeOptions): Promise<vo
 }
 
 export async function homeRestore(path: string, options: HomeOptions & { reconcileWith?: string[] }): Promise<void> {
-  const { root, compose } = context(options);
+  const { root, envFile, compose } = context(options);
+  if (!(await preflight(root, envFile))) process.exit(1);
+  if ((await runningWriters(root, compose)).length) {
+    console.log(chalk.red("  Stop gateway, API, worker and beat before restoring into an empty project."));
+    process.exit(1);
+  }
+  if (await run([...compose, "--profile", "ops", "build", "backup"], root) !== 0) process.exit(1);
+  if (await run([...compose, "up", "-d", "postgres", "rustfs", "qdrant"], root) !== 0) process.exit(1);
+  if (await run([...compose, "run", "--rm", "storage-init"], root) !== 0) process.exit(1);
   const args = [...compose, "--profile", "ops", "run", "--rm", "backup", "restore", path];
   for (const tombstones of options.reconcileWith ?? []) args.push("--reconcile-with", tombstones);
   const code = await run(args, root);
   if (code === 0) {
     console.log(chalk.yellow("  Rebuilding the vector index from the restored database..."));
-    await run([...compose, "run", "--rm", "--entrypoint", "/app/.venv/bin/python", "api",
-      "-m", "app.scripts.reindex_context_embeddings"], root);
+    process.exit(await run([...compose, "run", "--no-deps", "--rm", "--entrypoint", "/app/.venv/bin/python", "api",
+      "-m", "app.scripts.reindex_context_embeddings"], root));
   }
   process.exit(code);
 }
@@ -106,14 +144,14 @@ export async function homeDoctor(options: HomeOptions): Promise<void> {
 export async function homeUpgrade(options: HomeOptions & { skipBackup?: boolean }): Promise<void> {
   const { root, envFile, compose } = context(options);
   if (!(await preflight(root, envFile))) process.exit(1);
+  if ((await run([...compose, "build"], root)) !== 0) process.exit(1);
   if (!options.skipBackup) {
     console.log(chalk.blue("  Taking a backup before upgrading..."));
-    if ((await run([...compose, "--profile", "ops", "run", "--rm", "backup", "create", "--media-dir", "/media-check"], root)) !== 0) {
-      console.log(chalk.red("  Backup failed; upgrade cancelled. Nothing was changed."));
+    if (await offlineBackup(root, compose, { resumeOnSuccess: false }) !== 0) {
+      console.log(chalk.red("  Backup failed. Upgrade cancelled."));
       process.exit(1);
     }
   }
-  if ((await run([...compose, "build"], root)) !== 0) process.exit(1);
   // The migrate job runs before the API starts; a failed migration stops the upgrade.
   process.exit(await run([...compose, "up", "-d"], root));
 }

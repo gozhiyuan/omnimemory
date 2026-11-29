@@ -165,7 +165,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Operator-only: `docker compose --profile ops run --rm backup create`.
+  # Operator-only: `docker compose --profile ops run --rm backup create --offline`.
   backup:
     <<: *api-service
     profiles: [ops]

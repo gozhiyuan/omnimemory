@@ -1,6 +1,6 @@
 """Operator backup commands. Run in the home `backup` service:
 
-    docker compose -f compose.home.yml --profile ops run --rm backup create
+    docker compose -f compose.home.yml --profile ops run --rm backup create --offline
     docker compose -f compose.home.yml --profile ops run --rm backup verify /backups/<dir>
     docker compose -f compose.home.yml --profile ops run --rm backup restore /backups/<dir> \
         [--reconcile-with /backups/<newer>/tombstones.jsonl ...]
@@ -39,6 +39,8 @@ async def _run(args: argparse.Namespace) -> dict:
     store = get_storage_provider()
     try:
         if args.command == "create":
+            if not args.offline:
+                raise BackupError("Stop all database and bucket writers, then pass --offline. The home CLI pauses managed writers.")
             if args.media_dir:
                 require_separate_disk(Path(args.dest), Path(args.media_dir), allow_same_disk=args.allow_same_disk)
             path = await create_backup(Path(args.dest), _target(), store, factory)
@@ -57,6 +59,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     create = sub.add_parser("create", help="Write a new verified backup")
+    create.add_argument("--offline", action="store_true", help="Confirm all database and bucket writers are paused")
     create.add_argument("--dest", default="/backups")
     create.add_argument("--media-dir", default=None, help="Media mount, to refuse same-disk backups")
     create.add_argument("--allow-same-disk", action="store_true")

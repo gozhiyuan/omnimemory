@@ -8,6 +8,7 @@ container; the database is then addressed as seen from that container.
 
 import os
 import shlex
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -16,7 +17,8 @@ import pytest
 from app import backup
 from app.changes import record_change
 from app.db.migrator import run_migrations
-from app.db.models import SourceItem, User
+from app.db.models import DailySummary, ProcessedContext, SourceItem, User
+from app.forgetting import is_forgotten, remember_forgotten
 from app.db.text_memory_models import TextMemory
 from app.storage import S3StorageProvider
 from sqlalchemy import func, select, text
@@ -86,7 +88,10 @@ async def source(tmp_path):
         for item_id in (kept, doomed):
             key = f"users/{owner}/uploads/{item_id}.jpg"
             store.store(key, f"photo {item_id}".encode(), "image/jpeg")
-            session.add(SourceItem(id=item_id, user_id=owner, storage_key=key, item_type="photo"))
+            session.add(SourceItem(
+                id=item_id, user_id=owner, storage_key=key, item_type="photo",
+                provider="google_photos", external_id=str(item_id),
+            ))
         session.add(TextMemory(id=uuid4(), user_id=owner, idempotency_key="t", request_fingerprint="f",
                                original_content="We moved house", content="We moved house", provenance={}))
         await session.commit()
@@ -129,11 +134,23 @@ async def test_restore_into_empty_environment_then_refuses_a_non_empty_one(sourc
 
 
 async def test_restoring_an_older_backup_does_not_resurrect_later_deletions(source):
+    shared_summary = uuid4()
+    now = datetime.now(UTC)
+    async with source.factory() as session:
+        session.add(ProcessedContext(
+            id=shared_summary, user_id=source.owner, context_type="daily_summary",
+            title="Old brief", summary="Includes two photos", vector_text="Includes two photos",
+            event_time_utc=now, is_episode=True, source_item_ids=[source.kept, source.doomed],
+            processor_versions={"daily_summary_date": now.date().isoformat()},
+        ))
+        session.add(DailySummary(user_id=source.owner, summary_date=now.date(), summary="Includes two photos"))
+        await session.commit()
     old = await backup.create_backup(source.dest, _target(source.name), source.store, source.factory)
     # After that backup, the owner forgets one photo.
     async with source.factory() as session:
         item = await session.get(SourceItem, source.doomed)
         source.store.delete(item.storage_key)
+        await remember_forgotten(session, source.owner, item.provider, item.external_id)
         await session.delete(item)
         await record_change(session, source.owner, "source_item", source.doomed, "deleted")
         await session.commit()
@@ -152,12 +169,45 @@ async def test_restoring_an_older_backup_does_not_resurrect_later_deletions(sour
         async with factory() as session:
             assert await session.get(SourceItem, source.doomed) is None
             assert await session.get(SourceItem, source.kept) is not None
+            assert await session.get(ProcessedContext, shared_summary) is None
+            assert (await session.execute(select(DailySummary))).scalars().all() == []
+            assert await is_forgotten(session, source.owner, "google_photos", str(source.doomed))
         listed = target_store.client.list_objects_v2(Bucket=target_store.settings.bucket_originals)
         keys = {entry["Key"] for entry in listed.get("Contents", [])}
         assert keys == {f"users/{source.owner}/uploads/{source.kept}.jpg"}
     finally:
         await engine.dispose()
         await _drop_database(target_name)
+
+
+async def test_pre_upgrade_backup_and_restore_from_migration_017(source, monkeypatch):
+    import app.db.migrator as migrator
+
+    legacy_database = f"bk_legacy_{uuid4().hex[:10]}"
+    target_database = f"bk_dst_{uuid4().hex[:10]}"
+    await _create_database(legacy_database)
+    await _create_database(target_database)
+    legacy_engine, target_engine = _engine(legacy_database), _engine(target_database)
+    try:
+        migrations = list(migrator._migration_files())
+        with monkeypatch.context() as legacy:
+            legacy.setattr(migrator, "_migration_files", lambda: [p for p in migrations if p.name[:3] <= "017"])
+            await run_migrations(legacy_engine)
+        factory = async_sessionmaker(legacy_engine, expire_on_commit=False)
+        saved = await backup.create_backup(source.dest, _target(legacy_database), _store(), factory)
+        assert backup.verify_backup(saved)["schema_versions"][-1] == "017"
+        assert (saved / "tombstones.jsonl").read_text() == ""
+        target_factory = async_sessionmaker(target_engine, expire_on_commit=False)
+        await backup.restore_backup(saved, _target(target_database), _store(), target_factory)
+        async with target_factory() as session:
+            assert await backup._has_table(session, "import_tombstones")
+            assert await backup._has_table(session, "memory_changes")
+    finally:
+        await legacy_engine.dispose()
+        await target_engine.dispose()
+        await _drop_database(legacy_database)
+        await _drop_database(target_database)
+
 
 
 def test_backup_directory_must_not_share_the_media_disk(tmp_path):

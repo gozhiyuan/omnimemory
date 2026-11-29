@@ -149,6 +149,7 @@ async def run_pipeline(
     item: SourceItem,
     payload: Dict[str, Any],
     on_step_done: Callable[[str], Awaitable[None]] | None = None,
+    on_step_start: Callable[[], Awaitable[None]] | None = None,
 ) -> PipelineArtifacts:
     settings = get_settings()
     storage = get_storage_provider()
@@ -173,6 +174,8 @@ async def run_pipeline(
         if artifacts.skip_expensive and step.is_expensive:
             logger.info("Pipeline step skipped item={} step={} reason=dedupe", item.id, step.name)
             continue
+        if on_step_start is not None:
+            await on_step_start()
         started = perf_counter()
         logger.info("Pipeline step start item={} step={} version={}", item.id, step.name, step.version)
         skip_before = artifacts.skip_expensive

@@ -143,27 +143,24 @@ def test_origin_host_bounds_and_runtime_write_toggle(protocol):
 
 
 @pytest.mark.asyncio
-async def test_day_packet_uses_half_open_dst_bounds(monkeypatch):
+async def test_day_context_returns_the_shared_evidence_bundle_for_the_caller(monkeypatch):
+    """DST bounds and coverage are tested on real Postgres in test_evidence_bundle_postgres."""
     settings = Settings(_env_file=None, redis_url="redis://localhost", qdrant_url="http://localhost", web_app_url="http://localhost")
     owner = AuthUser(id=uuid4(), subject="owner")
     context = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(state=SimpleNamespace(memory_user=owner))))
-    observed = []
+    calls = []
 
     @asynccontextmanager
     async def session():
-        async def execute(statement):
-            observed.append(statement)
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
-        yield SimpleNamespace(execute=execute)
+        yield SimpleNamespace()
 
-    async def search(request, **kwargs):
-        observed.append(request)
-        return text_memories.TextMemorySearchResponse(memories=[], next_cursor=None)
+    async def bundle(session, user_id, day, timezone_name):
+        calls.append((user_id, day.isoformat(), timezone_name))
+        return {"purpose": "evidence_bundle", "coverage": {"complete": False}}
 
     monkeypatch.setattr(memory_mcp, "get_sessionmaker", lambda: session)
-    monkeypatch.setattr(text_memories, "search_text_memories", search)
+    monkeypatch.setattr(memory_mcp, "build_day_bundle", bundle)
     server = memory_mcp.create_memory_mcp(settings)
     result = await server._tool_manager.call_tool("get_day_context", {"day": "2026-11-01", "timezone_name": "America/Los_Angeles"}, context=context)
-    assert result["range"] == {"start_inclusive": "2026-11-01T07:00:00+00:00", "end_exclusive": "2026-11-02T08:00:00+00:00"}
-    assert observed[0].occurred_before.isoformat() == "2026-11-02T07:59:59.999999+00:00"
+    assert calls == [(owner.id, "2026-11-01", "America/Los_Angeles")]
     assert result["coverage"]["complete"] is False

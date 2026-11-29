@@ -6,7 +6,7 @@ from datetime import date as Date, datetime, time, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,9 @@ from ..rag import retrieve_context_hits
 from ..user_settings import resolve_user_tz_offset_minutes
 from .timeline import TimelineDay, TimelineEpisodeDetail, get_timeline, get_timeline_episode_detail
 
+
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from ..evidence import build_day_bundle
 
 router = APIRouter()
 
@@ -252,3 +255,18 @@ async def get_memory_context(
         is_episode=bool(context.is_episode),
         source_item_ids=[str(value) for value in context.source_item_ids or []],
     )
+
+
+@router.get("/days/{day}")
+async def get_day_evidence(
+    day: Date,
+    timezone_name: str = Query(default="UTC", alias="timezone", max_length=64),
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Evidence for one local day with coverage; not a finished journal."""
+    try:
+        ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Use a valid IANA time zone") from exc
+    return await build_day_bundle(session, user_id, day, timezone_name)

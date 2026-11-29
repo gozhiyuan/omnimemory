@@ -131,7 +131,8 @@ def test_device_cannot_alias_any_object_without_its_own_reservation(monkeypatch,
 
 
 def test_device_ingest_uses_owned_reservation(monkeypatch):
-    session = FakeSession(results=[FakeResult(scalar=None), FakeResult(scalar=SimpleNamespace())])
+    # No earlier item for this sequence, no forgotten tombstone, then the reservation.
+    session = FakeSession(results=[FakeResult(scalar=None), FakeResult(scalar=None), FakeResult(scalar=SimpleNamespace())])
     client = device_client(session, monkeypatch)
     queue = install_fake_jobs(monkeypatch, devices_module)
     calls = queue.payloads

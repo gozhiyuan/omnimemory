@@ -86,11 +86,15 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("PATCH", "/timeline/daily-summaries/{context_id}"): "memory:correct",
     ("POST", "/timeline/daily-summaries/{context_id}/voice"): "memory:correct",
     ("PATCH", "/timeline/episodes/{episode_id}"): "memory:correct",
+    ("PATCH", "/timeline/items/{item_id}"): "memory:correct",
+    ("PATCH", "/timeline/contexts/{context_id}"): "memory:correct",
     ("POST", "/timeline/highlights"): "memory:correct",
     ("DELETE", "/timeline/highlights/{highlight_date}"): "memory:correct",
     # Forgetting.
     ("DELETE", "/memory/items/{memory_id}"): "memory:delete",
     ("DELETE", "/timeline/items/{item_id}"): "memory:delete",
+    # Lifting a tombstone re-enables importing forgotten content: owner only.
+    ("DELETE", "/memory/forgotten-imports"): SESSION,
     # Regeneration that may spend model budget.
     ("POST", "/timeline/daily-summaries/{context_id}/reset"): "memory:reprocess",
     ("POST", "/settings/weekly-recap"): "memory:reprocess",

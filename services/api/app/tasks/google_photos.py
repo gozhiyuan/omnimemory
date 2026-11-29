@@ -25,7 +25,7 @@ from ..google_photos import (
     parse_google_timestamp,
 )
 from ..storage import get_storage_provider
-from .. import jobs
+from .. import forgetting, jobs
 
 
 def _media_item_type(mime_type: Optional[str]) -> str:
@@ -87,6 +87,11 @@ async def _ingest_media_item(
     )
     if not media_id:
         return None
+    async with isolated_session() as session:
+        if await forgetting.is_forgotten(session, connection.user_id, "google_photos", media_id):
+            # The owner deleted this photo; re-selecting it does not bring it back.
+            logger.info("Skipping forgotten Google Photos media for user {}", connection.user_id)
+            return None
     base_url, filename, mime_type, creation_time = extract_picker_media_fields(item)
     provider_location = extract_picker_location(item)
     if not base_url:

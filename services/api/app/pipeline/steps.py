@@ -14,7 +14,7 @@ from uuid import UUID
 
 import httpx
 from loguru import logger
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, or_, select
 
 from ..ai import (
     analyze_audio_with_gemini,
@@ -2219,25 +2219,10 @@ class ContextPersistStep:
             artifacts.set("context_ids", context_ids)
             return
 
-        # Delete existing non-episode contexts, but preserve user_annotation contexts
-        # (user-provided annotations from OpenClaw/API should survive reprocessing)
-        delete_stmt = select(ProcessedContext.id).where(
-            ProcessedContext.user_id == item.user_id,
-            ProcessedContext.is_episode.is_(False),
-            ProcessedContext.source_item_ids.contains([item.id]),
-            ProcessedContext.context_type != "user_annotation",
-        )
-        delete_rows = await config.session.execute(delete_stmt)
-        deleted_context_ids = [str(row[0]) for row in delete_rows.fetchall()]
-
-        await config.session.execute(
-            delete(ProcessedContext).where(
-                ProcessedContext.user_id == item.user_id,
-                ProcessedContext.is_episode.is_(False),
-                ProcessedContext.source_item_ids.contains([item.id]),
-                ProcessedContext.context_type != "user_annotation",
-            )
-        )
+        # Replace machine contexts; keep annotations and human corrections.
+        deleted_context_ids, corrected_types = await delete_replaceable_contexts(config.session, item)
+        # Never regenerate a context type the owner corrected by hand.
+        contexts = [c for c in contexts if c.get("context_type", "activity_context") not in corrected_types]
         if deleted_context_ids:
             try:
                 delete_context_embeddings(deleted_context_ids)
@@ -2289,6 +2274,30 @@ class ContextPersistStep:
                 "metadata": artifacts.get("metadata", {}),
             }
             await _upsert_content(config.session, item.id, "caption", caption_payload)
+
+
+async def delete_replaceable_contexts(session, item: SourceItem) -> tuple[list[str], set[str]]:
+    """Delete this item's machine-generated contexts before regeneration.
+
+    User annotations and contexts the owner corrected (``edited_by_user``)
+    survive; the returned context types must not be regenerated.
+    """
+    base = and_(
+        ProcessedContext.user_id == item.user_id,
+        ProcessedContext.is_episode.is_(False),
+        ProcessedContext.source_item_ids.contains([item.id]),
+    )
+    corrected = ProcessedContext.processor_versions["edited_by_user"].astext == "true"
+    kept_rows = await session.execute(select(ProcessedContext.context_type).where(base, corrected))
+    corrected_types = {row[0] for row in kept_rows}
+    replaceable = and_(base, ProcessedContext.context_type != "user_annotation", or_(
+        ProcessedContext.processor_versions["edited_by_user"].astext.is_(None), ~corrected,
+    ))
+    rows = await session.execute(select(ProcessedContext.id).where(replaceable))
+    deleted = [str(row[0]) for row in rows.fetchall()]
+    if deleted:
+        await session.execute(delete(ProcessedContext).where(replaceable))
+    return deleted, corrected_types
 
 
 class EmbeddingStep:

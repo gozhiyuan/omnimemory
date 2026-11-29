@@ -47,3 +47,16 @@ jobs:
             -e 'NGINX_ENVSUBST_FILTER=^BUCKET_ORIGINALS$' \
             -v "$GITHUB_WORKSPACE/orchestration/home/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro" \
             omnimemory-home-gateway nginx -t
+
+  home-stack-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install synthetic identity fixture dependencies
+        run: pip install 'PyJWT[crypto]~=2.9'
+      - name: Boot the production home stack and exercise recovery
+        run: python3 -u tests/home/smoke_compose.py

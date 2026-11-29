@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavItem, View } from '../types';
-import { LayoutDashboard, MessageSquare, Image, Upload, Settings, LogOut, Moon, Sun, NotebookPen } from 'lucide-react';
+import { Activity, LayoutDashboard, MessageSquare, Image, Upload, Settings, LogOut, Moon, Sun, NotebookPen, Users } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -50,6 +50,8 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeView, onChangeVi
       { id: 'chat', label: t('Assistant'), icon: <MessageSquare size={20} /> },
       { id: 'upload', label: t('Ingest'), icon: <Upload size={20} /> },
       { id: 'memories', label: t('Memories'), icon: <NotebookPen size={20} /> },
+      { id: 'family', label: t('Family'), icon: <Users size={20} /> },
+      { id: 'processing', label: t('Processing'), icon: <Activity size={20} /> },
       { id: 'dashboard', label: t('Dashboard'), icon: <LayoutDashboard size={20} /> },
       { id: 'settings', label: t('Settings'), icon: <Settings size={20} /> },
     ],

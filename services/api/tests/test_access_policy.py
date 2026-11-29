@@ -1,6 +1,7 @@
 """Single access policy: declared route capabilities and shared-memory filters."""
 
 import pathlib
+from types import SimpleNamespace
 import re
 from uuid import uuid4
 
@@ -28,10 +29,10 @@ def _depends_on_user_auth(dependant) -> bool:
 
 
 def _user_mutation_routes():
-    for route in app.routes:
-        if isinstance(route, APIRoute) and _depends_on_user_auth(route.dependant):
+    for template, route in auth.iter_api_routes(app.routes):
+        if _depends_on_user_auth(route.dependant):
             for method in route.methods - READ_METHODS:
-                yield method, route.path
+                yield method, template
 
 
 def key_user(*scopes):
@@ -42,8 +43,8 @@ def key_user(*scopes):
 
 
 def routed_request(method: str, template: str, concrete: str) -> Request:
-    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == template)
-    return Request({"type": "http", "method": method, "path": concrete, "headers": [], "route": route})
+    route = next(r for t, r in auth.iter_api_routes(app.routes) if t == template)
+    return Request({"type": "http", "method": method, "path": concrete, "headers": [], "route": route, "app": app})
 
 
 def test_every_user_mutation_route_declares_its_capability():
@@ -139,3 +140,11 @@ def test_vector_filter_always_scopes_to_owner_or_shared_ids():
             assert scope.should[1].has_id == shared
         else:
             assert scope.match.value == owner
+
+
+def test_route_template_is_never_a_prefixless_fragment():
+    """Newer FastAPI reports only the sub-router path in scope["route"]."""
+    fragment = SimpleNamespace(path="/items/{item_id}")
+    request = Request({"type": "http", "method": "DELETE", "path": "/timeline/items/abc", "headers": [],
+                       "route": fragment, "app": app})
+    assert auth.route_template(request) == "/timeline/items/{item_id}"

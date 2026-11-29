@@ -334,8 +334,9 @@ Before auth, data is stored under the default dev user. After enabling OIDC, a n
 Use the migration script to move old data to your OIDC user:
 ```bash
 cd services/api
-uv run python -m app.scripts.migrate_user_id --new-email you@example.com --dry-run
-uv run python -m app.scripts.migrate_user_id --new-email you@example.com --delete-old-user
+uv run python -m app.scripts.bind_oidc_identity --user-id <uuid> --issuer <issuer> --subject <sub>  # review, then --apply
+uv run python -m app.scripts.claim_legacy_data --to <uuid>          # dry run
+uv run python -m app.scripts.claim_legacy_data --to <uuid> --apply
 ```
 
 ### Docker Compose Notes

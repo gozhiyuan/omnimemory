@@ -16,6 +16,7 @@ from time import monotonic, sleep, time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 from uuid import UUID, uuid4
 import wave
 
@@ -103,7 +104,15 @@ class Project:
             if response.status != expected:
                 # Signed URLs and bearer tokens must never enter runner logs.
                 route = urlsplit(path).path
-                raise AssertionError(f"{method} {route}: expected HTTP {expected}, got {response.status}")
+                code = ""
+                if route.startswith("/objects/"):
+                    try:
+                        value = ElementTree.fromstring(body).findtext("Code") or ""
+                        if value.isascii() and value.isalnum():
+                            code = f" ({value})"
+                    except ElementTree.ParseError:
+                        pass
+                raise AssertionError(f"{method} {route}: expected HTTP {expected}, got {response.status}{code}")
             return body
 
     def api(self, method: str, path: str, token: str | None = None, **kwargs):

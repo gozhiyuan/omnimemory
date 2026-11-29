@@ -38,8 +38,10 @@ class Settings(BaseSettings):
     qdrant_url: AnyUrl = Field(..., description="Qdrant HTTP endpoint")
     qdrant_collection: str = "lifelog-items-v2"
     embedding_dimension: int = Field(default=3072, ge=1, description="Embedding vector size")
-    embedding_provider: Literal["gemini", "none"] = "gemini"
+    embedding_provider: Literal["gemini", "openai", "none"] = "gemini"
     embedding_model: str = "gemini-embedding-001"
+    openai_api_key: Optional[str] = None
+    openai_base_url: str = "https://api.openai.com/v1"
     embedding_batch_size: int = Field(default=16, ge=1)
     embedding_timeout_seconds: int = 30
     postgres_host: str = "localhost"

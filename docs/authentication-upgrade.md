@@ -39,6 +39,25 @@ silently given a new, empty account. The seeded development user is excluded;
 its data is claimed separately. After binding or deliberately retiring every
 existing account, set `OIDC_LEGACY_REVIEW_COMPLETE=true` to allow new sign-ups.
 
+### Claiming data created without authentication
+
+Uploads made while authentication was disabled belong to the seeded
+development user. After backing up and binding the person's login, move that
+data to them:
+
+```bash
+uv run python -m app.scripts.claim_legacy_data --to <user-uuid>          # dry run: counts per table
+uv run python -m app.scripts.claim_legacy_data --to <user-uuid> --apply
+```
+
+The claim covers every table with a `user_id` column and runs in one
+transaction. Claimed data stays private (no household grants). Legacy API keys
+are revoked rather than transferred. The person's own settings win over legacy
+settings. Vector ownership is updated afterwards. A conflict, such as an
+existing daily summary for the same date, stops the claim with nothing
+changed. The old `migrate_user_id` script is retired because it linked
+accounts by email.
+
 ### Upgrading an instance that ran with authentication disabled
 
 `AUTH_ENABLED` now defaults to `true`. An existing `.env` with

@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select, or_
 
 from ..celery_app import celery_app
-from ..db.models import DEFAULT_TEST_USER_ID, DataConnection, SourceItem, User
+from ..db.models import DataConnection, SourceItem, User
 from ..db.session import isolated_session
 from ..google_photos import (
     extract_picker_location,
@@ -69,6 +69,17 @@ def require_google_media_url(url: str) -> None:
         host == "googleusercontent.com" or host.endswith(".googleusercontent.com")
     ):
         raise ValueError("Refusing to send Google credentials to a non-Google media host")
+
+
+DOWNLOAD_RETRY_DELAYS = (2, 8)
+
+
+async def _download_media(url: str, access_token: str) -> bytes:
+    require_google_media_url(url)  # never send the Google token anywhere else
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.get(url, headers={"Authorization": f"Bearer {access_token}"}, follow_redirects=True)
+        response.raise_for_status()
+        return response.content
 
 
 def _build_download_url(base_url: str, mime_type: Optional[str]) -> str:
@@ -193,12 +204,27 @@ async def _ingest_media_item(
             await session.commit()
 
     # Download and store the media in our storage to survive token revocation.
-    require_google_media_url(download_url)
-    headers = {"Authorization": f"Bearer {access_token}"}
-    async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.get(download_url, headers=headers, follow_redirects=True)
-        response.raise_for_status()
-        blob = response.content
+    # Picker URLs expire, so retry transient failures promptly; on final
+    # failure mark the item instead of leaving it pending without an original.
+    blob = None
+    last_error: Exception | None = None
+    for delay in (0, *DOWNLOAD_RETRY_DELAYS):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            blob = await _download_media(download_url, access_token)
+            break
+        except (httpx.HTTPError, OSError) as exc:
+            last_error = exc
+    if blob is None:
+        async with isolated_session() as session:
+            failed = await session.get(SourceItem, source_item.id)
+            if failed is not None:
+                failed.processing_status = "failed"
+                failed.processing_error = f"download failed after retries: {last_error.__class__.__name__}; reselect in Google Photos"
+                await session.commit()
+        logger.warning("Google Photos download failed for item {}: {}", source_item.id, last_error)
+        return None
     storage.store(storage_key, blob, mime_type)
 
     async with isolated_session() as session:
@@ -215,54 +241,67 @@ async def _ingest_media_item(
     return source_item.id
 
 
-async def _sync_google_photos(session_id: Optional[str], user_id: Optional[str]) -> dict[str, Any]:
-    resolved_user_id = DEFAULT_TEST_USER_ID
-    if user_id:
-        try:
-            resolved_user_id = UUID(user_id)
-        except (TypeError, ValueError):
-            resolved_user_id = DEFAULT_TEST_USER_ID
+async def _sync_connection(connection_id: UUID, session_id: Optional[str]) -> dict[str, Any]:
     async with isolated_session() as session:
-        result = await session.execute(
-            select(DataConnection).where(
-                DataConnection.user_id == resolved_user_id,
-                DataConnection.provider == "google_photos",
-            )
-        )
-        connection = result.scalar_one_or_none()
-        if not connection:
+        connection = await session.get(DataConnection, connection_id)
+        if connection is None:
             return {"status": "skipped", "reason": "no_connection"}
-
         access_token = await get_valid_access_token(session, connection)
         if not access_token:
             return {"status": "skipped", "reason": "no_access_token"}
-
         config = connection.config or {}
         resolved_session_id = session_id or config.get("picker_session_id")
         if not resolved_session_id:
             return {"status": "skipped", "reason": "no_picker_session"}
-
         await session.commit()
-        connection_id = connection.id
 
     media_items = await _fetch_media_items(access_token, resolved_session_id)
-    ingested = 0
+    ingested = failed = 0
     for item in media_items:
-        item_id = await _ingest_media_item(connection, item, access_token, resolved_session_id)
+        try:
+            item_id = await _ingest_media_item(connection, item, access_token, resolved_session_id)
+        except Exception as exc:  # one bad item must not stop the rest
+            logger.warning("Google Photos item failed for connection {}: {}", connection_id, exc)
+            item_id = None
         if item_id:
             ingested += 1
+        else:
+            failed += 1
 
     async with isolated_session() as session:
-        result = await session.execute(select(DataConnection).where(DataConnection.id == connection_id))
-        connection = result.scalar_one_or_none()
+        connection = await session.get(DataConnection, connection_id)
         if connection:
             config = dict(connection.config or {})
             config["last_sync_at"] = datetime.now(timezone.utc).isoformat()
             connection.config = config
             connection.updated_at = datetime.now(timezone.utc)
             await session.commit()
+    return {"status": "completed", "ingested": ingested, "not_ingested": failed, "total": len(media_items)}
 
-    return {"status": "completed", "ingested": ingested, "total": len(media_items)}
+
+async def _sync_google_photos(session_id: Optional[str], user_id: Optional[str]) -> dict[str, Any]:
+    """Sync one user's connection, or every active connection when none is given.
+
+    There is no fallback user: an invalid user ID is an error, and the
+    scheduled run covers each person's own connection.
+    """
+    owner: UUID | None = None
+    if user_id:
+        try:
+            owner = UUID(user_id)
+        except (TypeError, ValueError):
+            return {"status": "error", "reason": "invalid_user_id"}
+    async with isolated_session() as session:
+        statement = select(DataConnection.id).where(
+            DataConnection.provider == "google_photos", DataConnection.status == "active",
+        )
+        if owner is not None:
+            statement = statement.where(DataConnection.user_id == owner)
+        connection_ids = list((await session.execute(statement)).scalars().all())
+    if not connection_ids:
+        return {"status": "skipped", "reason": "no_connection", "connections": 0}
+    results = [await _sync_connection(connection_id, session_id) for connection_id in connection_ids]
+    return {"status": "completed", "connections": len(connection_ids), "results": results}
 
 
 @celery_app.task(name="integrations.google_photos.sync", bind=True)

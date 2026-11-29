@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from typing import Any, Optional
 from uuid import UUID, uuid4
 
@@ -58,6 +59,16 @@ def _infer_filename(media_id: str, filename: Optional[str], mime_type: Optional[
     }
     ext = ext_map.get((mime_type or "").lower(), "")
     return _safe_filename(media_id + ext)
+
+
+def require_google_media_url(url: str) -> None:
+    """The user's Google token is only ever sent to Google's media hosts."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or parsed.username or parsed.password or not (
+        host == "googleusercontent.com" or host.endswith(".googleusercontent.com")
+    ):
+        raise ValueError("Refusing to send Google credentials to a non-Google media host")
 
 
 def _build_download_url(base_url: str, mime_type: Optional[str]) -> str:
@@ -182,6 +193,7 @@ async def _ingest_media_item(
             await session.commit()
 
     # Download and store the media in our storage to survive token revocation.
+    require_google_media_url(download_url)
     headers = {"Authorization": f"Bearer {access_token}"}
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.get(download_url, headers=headers, follow_redirects=True)

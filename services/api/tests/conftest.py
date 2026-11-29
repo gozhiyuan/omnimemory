@@ -15,6 +15,25 @@ os.environ.setdefault("QDRANT_URL", "http://localhost:6333")
 
 from app.main import app
 
+
+class _DiscardAuditSession:
+    """Unit tests do not persist audit rows; the audit integration test opts in."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def add(self, _obj):
+        pass
+
+    async def commit(self):
+        pass
+
+
+app.state.audit_session_factory = lambda: _DiscardAuditSession()
+
 # Re-export helpers for use in tests
 from tests.helpers import (
     FakeScalarResult,

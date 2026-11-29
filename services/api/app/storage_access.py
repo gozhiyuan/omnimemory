@@ -92,3 +92,21 @@ async def require_owned_ingest(
     )
     if result.scalar_one_or_none() is not True:
         raise HTTPException(status_code=404, detail="Storage object not found")
+
+
+_BLOCKED_TYPES = {"image/svg+xml", "application/xhtml+xml", "text/html", "application/javascript", "text/javascript"}
+_MEDIA_PREFIXES = ("image/", "video/", "audio/")
+_DOCUMENT_TYPES = {"application/pdf", "text/plain", "text/markdown"}
+
+
+def validate_upload_content_type(content_type: str, purpose: str) -> None:
+    """Only media and plain documents: active content could run on the app origin."""
+    base = (content_type or "").split(";", 1)[0].strip().lower()
+    allowed = (
+        base not in _BLOCKED_TYPES
+        and "/" in base and base.split("/", 1)[1] != ""
+        and (base.startswith(_MEDIA_PREFIXES) or (purpose != "avatars" and base in _DOCUMENT_TYPES))
+        and (purpose != "avatars" or base.startswith("image/"))
+    )
+    if not allowed:
+        raise HTTPException(status_code=422, detail="Unsupported content type for upload")

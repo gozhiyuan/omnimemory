@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ShareButton } from './ShareButton';
 import { Calendar, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, Mic, Play, Search, Star, UploadCloud, Video, X } from 'lucide-react';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm } from '../services/api';
 import {
@@ -2679,6 +2680,7 @@ export const Timeline: React.FC<TimelineProps> = ({ focus, onFocusHandled }) => 
                                   </button>
                                 );
                               })()}
+                            <ShareButton resourceType="source_item" resourceId={detail.id} />
                             <button
                               type="button"
                               onClick={() => handleDelete(detail.id)}

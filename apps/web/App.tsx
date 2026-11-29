@@ -6,9 +6,11 @@ import { Timeline } from './components/Timeline';
 import { UploadManager } from './components/UploadManager';
 import { Settings } from './components/Settings';
 import { TextMemories } from './components/TextMemories';
+import { Family } from './components/Family';
+import { Processing } from './components/Processing';
 import { TimelineFocus, View } from './types';
 
-const VALID_VIEWS: View[] = ['dashboard', 'chat', 'timeline', 'upload', 'memories', 'settings'];
+const VALID_VIEWS: View[] = ['dashboard', 'chat', 'timeline', 'upload', 'memories', 'family', 'processing', 'settings'];
 
 const resolveViewParam = (value: string | null): View | null => {
   if (!value) {
@@ -106,6 +108,10 @@ const App: React.FC = () => {
         return <UploadManager />;
       case 'memories':
         return <TextMemories />;
+      case 'family':
+        return <Family />;
+      case 'processing':
+        return <Processing />;
       case 'settings':
         return <Settings />;
       default:

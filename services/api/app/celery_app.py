@@ -35,6 +35,10 @@ def configure_celery() -> None:
                 "task": "uploads.cleanup_sessions",
                 "schedule": 3600.0,
             },
+            "budgets-resume": {
+                "task": "budgets.resume_paused",
+                "schedule": crontab(hour=1, minute=15),
+            },
             "health-ping": {
                 "task": "health.ping",
                 "schedule": 60.0,

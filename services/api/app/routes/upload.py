@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..access import writable
 from ..auth import AuthUser, get_current_user, require_scope
 from ..changes import record_change
+from ..capabilities import validate_media_input
 from ..config import get_settings
 from ..db.models import SourceItem, User
 from ..db.session import get_session
@@ -91,6 +92,10 @@ class BatchIngestResponse(BaseModel):
 
 
 def _validate_ingest_request(request: IngestRequest, settings) -> Optional[tuple[int, str]]:
+    try:
+        validate_media_input(request.item_type.value, request.content_type)
+    except HTTPException as exc:
+        return exc.status_code, exc.detail
     if request.size_bytes is not None and request.size_bytes > settings.media_max_bytes:
         return 413, f"File exceeds max size of {settings.media_max_bytes} bytes"
     if request.duration_sec is not None:

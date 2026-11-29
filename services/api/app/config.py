@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini-embedding-001"
     openai_api_key: Optional[str] = None
     openai_base_url: str = "https://api.openai.com/v1"
+    # Default monthly AI budget per person in USD; unset means unlimited.
+    ai_monthly_budget_usd: Optional[float] = Field(default=None, ge=0)
     embedding_batch_size: int = Field(default=16, ge=1)
     embedding_timeout_seconds: int = 30
     postgres_host: str = "localhost"

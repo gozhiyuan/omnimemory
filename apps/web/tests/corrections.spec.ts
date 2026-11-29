@@ -74,6 +74,7 @@ for (const [day, expected] of [
   ['2026-11-01T23:30', '2026-11-01T23:30:00-08:00'], // the day daylight saving time ends
   ['2026-03-08T23:30', '2026-03-08T23:30:00-07:00'], // the day it starts
   ['2026-07-04T00:15', '2026-07-04T00:15:00-07:00'], // just after midnight
+  ['2026-11-01T01:30', '2026-11-01T01:30:00-08:00'], // preserve the source offset in a repeated hour
 ]) {
   test(`the owner fixes when a photo was taken (${day} in Los Angeles)`, async ({ page }) => {
     const state = await timelineWithPhoto(page);
@@ -86,6 +87,16 @@ for (const [day, expected] of [
     await expect(page.getByText('Corrected by you')).toBeVisible();
   });
 }
+
+test('the owner cannot save a time skipped by daylight saving', async ({ page }) => {
+  const state = await timelineWithPhoto(page);
+  await openPhoto(page);
+  await page.getByRole('button', { name: 'Fix time' }).click();
+  await page.getByLabel('When it happened').fill('2026-03-08T02:30');
+  await page.getByRole('button', { name: 'Save time' }).click();
+  await expect(page.getByRole('alert')).toHaveText('This time does not exist in the selected time zone.');
+  expect(state.patches).toEqual([]);
+});
 
 test('the owner corrects a description and sees it marked as theirs', async ({ page }) => {
   const state = await timelineWithPhoto(page);

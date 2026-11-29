@@ -41,11 +41,11 @@ export const EventTimeEditor: React.FC<{
   const save = async () => {
     setSaving(true);
     try {
-      await correctItemTime(itemId, fromZonedInput(value, timeZone));
+      await correctItemTime(itemId, fromZonedInput(value, timeZone, capturedAt));
       setOpen(false);
       onSaved();
     } catch (err) {
-      setError(errorText(err, t('Could not save the correction.')));
+      setError(err instanceof RangeError ? t('This time does not exist in the selected time zone.') : errorText(err, t('Could not save the correction.')));
     } finally {
       setSaving(false);
     }

@@ -77,16 +77,22 @@ export const toZonedInput = (iso: string, timeZone?: string): string => {
  * The wall time typed for the zone, with that zone's offset on that date:
  * "2026-11-01T23:30" in Los Angeles is "2026-11-01T23:30:00-08:00".
  */
-export const fromZonedInput = (local: string, timeZone?: string): string => {
+export const fromZonedInput = (local: string, timeZone?: string, originalTime?: string): string => {
   const zone = resolveZone(timeZone);
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(local);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
   if (!match) throw new Error(`Not a date and time: ${local}`);
   const [, y, mo, d, h, mi] = match;
   const wall = Date.UTC(+y, +mo - 1, +d, +h, +mi);
-  // The offset depends on the instant; one refinement settles it, including on DST days.
-  let offset = offsetAt(wall, zone);
-  const refined = offsetAt(wall - offset * 60000, zone);
-  if (refined !== offset) offset = refined;
+  const minute = 60_000;
+  const day = 24 * 60 * minute;
+  const offsets = [offsetAt(wall - day, zone), offsetAt(wall + day, zone)];
+  const original = originalTime ? Date.parse(originalTime) : NaN;
+  if (Number.isFinite(original)) {
+    // Prefer the source instant's offset when the edited wall time occurs twice.
+    offsets.unshift(offsetAt(original, zone));
+  }
+  const offset = offsets.find((candidate) => toZonedInput(new Date(wall - candidate * minute).toISOString(), zone) === local);
+  if (offset === undefined) throw new RangeError('This time does not exist in the selected time zone.');
   const sign = offset < 0 ? '-' : '+';
   const abs = Math.abs(offset);
   const hh = String(Math.floor(abs / 60)).padStart(2, '0');

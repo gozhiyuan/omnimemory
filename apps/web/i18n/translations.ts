@@ -503,6 +503,7 @@ export const TRANSLATIONS: Record<Language, TranslationTable> = {
     'When it happened': '发生时间',
     'Save time': '保存时间',
     'Could not save the correction.': '无法保存更正。',
+    'This time does not exist in the selected time zone.': '所选时区不存在该时间。',
     'Correct “{title}”': '更正“{title}”',
     'Keywords (comma separated)': '关键词（用逗号分隔）',
     'Reprocessing keeps your correction.': '重新处理不会覆盖你的更正。',

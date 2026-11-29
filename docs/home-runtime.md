@@ -2,7 +2,9 @@
 
 `compose.home.yml` runs a production web build, API, worker and scheduler behind one loopback HTTP entry point. Postgres, Valkey, Qdrant and RustFS have no published host ports. Tailscale Serve can terminate HTTPS in front of the gateway after the operator has reviewed their tailnet access policy.
 
-This is the home deployment for v0.2.0. It is separate from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel or migrate an existing media disk. Backups, verification and restore are covered in [backup-restore.md](backup-restore.md) and by `omni home backup|verify|restore`.
+The primary v0.2.0 home deployment is Apple Silicon macOS with Docker Desktop and Compose v2. A Mac mini is recommended for continuous use. Other compatible Apple Silicon Macs can use the same setup. An external media SSD is optional. Linux x86_64 with Docker Engine and Compose v2 has passed container-level runtime checks as a compatibility path. Track the real Mac and phone checks in the [release validation checklist](release/v0.2.0/VALIDATION.md).
+
+This profile runs the home stack separately from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel or migrate an existing media disk. Backups, verification and restore are covered in [backup-restore.md](backup-restore.md) and by `omni home backup|verify|restore`.
 
 ## Configure a new test instance
 
@@ -68,7 +70,7 @@ Check the installed Tailscale version's command help and access-control policy b
 
 For Google Photos, register the exact callback `<OMNI_PUBLIC_BASE_URL>/api/integrations/google/photos/callback`. Configure its server-side client ID/secret only when using that integration. Reusing an old Picker session is not continuous full-library synchronization.
 
-Cloudflare Tunnel/Access is a separate optional access design. Do not expose Postgres, Valkey, Qdrant, RustFS administration or arbitrary host services as a shortcut. Cloudflare's interactive browser login also does not by itself establish MCP machine authentication.
+Private Tailscale Serve is the v0.2.0 remote-access path. Cloudflare Tunnel and Access are future deployment options. The home profile uses local RustFS. R2 and other external S3 storage need a separate profile and validation for signed transfers and backup/restore. Keep infrastructure and storage administration on the internal network. Hosted MCP requires its own authentication.
 
 ## Status, stop and recovery
 

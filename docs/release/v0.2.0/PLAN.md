@@ -4,7 +4,7 @@
 
 **Design revision:** 2026-11-28, first-principles redesign and selective chat memory capture.
 **Status:** Implementation has started. This document defines the full target release; it does not claim that every requirement is implemented, tested, merged, or deployed. See [STATUS.md](STATUS.md) for actual progress.
-**Primary environment:** One continuously available Mac mini, optional external SSD, two household users, and Android/iPhone web access.
+**Primary environment:** An Apple Silicon Mac running macOS and Docker Desktop with Compose v2. A Mac mini is recommended for continuous use. Media can live on the internal disk or an optional external SSD. Two household users access the web app from Android or iPhone over private Tailscale HTTPS.
 **Reviewed source baseline:** `gozhiyuan/omnimemory@58b4081fd02fb722185d7d0f821262ea89bd4564`.
 **Target version:** The reviewed API package is `0.1.0`; the next release remains `0.2.0`, named **Multimodal Memory Service**. Do not bump a package version merely to imply completion.
 
@@ -158,8 +158,8 @@ These are source-review findings, not a home Mac audit, historical secret audit,
 | MCP OAuth and a reachable endpoint for hosted ChatGPT | Separate milestone ([D-25](DECISIONS.md)) |
 | Selected chat/text capture API and minimal MCP write | P1; separately enabled/scoped; no other write capability implied |
 | Selective importer for full chat export files | P2; manual export, no promised continuous synchronization |
-| Mac mini, SSD, Tailscale, backup/restore | P0/P1 |
-| Cloudflare Tunnel/Access | P2 access alternative; compute remains at home |
+| Apple Silicon macOS, optional media SSD, Tailscale, backup/restore | P0/P1 release path |
+| Cloudflare Tunnel/Access and external S3 storage (including R2) | Future deployment work outside the v0.2.0 release scope |
 | Auto-capture analysis sampling and budgets | P1 |
 | Lightweight memory browser/upload/job status | P1 |
 | Local embeddings, multimodal enhancement, related-memory panel | P2; retain interfaces/experiment path |
@@ -658,17 +658,16 @@ For curated notes, offer export/assistant evidence-bundle handoff rather than an
 - Test phone 5G/external Wi-Fi login, upload, playback, resumption, logout, expiration.
 - Tailscale does not replace application identity or automatically connect cloud assistants.
 
-### 16.2 Optional Cloudflare Tunnel/Access
+### 16.2 Future Cloudflare and external storage options
 
-Compute/data remain on the Mac. Configure access policy before publishing a route, retain application authentication, and do not call a public tunnel inherently secure.
+Cloudflare Tunnel and Access are candidates for a future remote-access guide. The tunnel would reach the Docker Compose host. Validate access policy, application login, private caching, upload limits and resumption, media playback and seeking, and OAuth callbacks on a staging instance. Machine authentication for hosted MCP needs separate validation.
 
-Validate HTTPS, private caching, body limits/timeouts/chunks, audio/video Range, streaming, and callbacks. Machine/MCP authentication needs its own validation rather than assumed browser-login compatibility.
-
-Deploying the whole stack natively on Workers is outside this version. A general cloud VM may use Compose with its own disk/network configuration.
+The v0.2.0 home profile uses local RustFS for media. R2 and other external S3 providers require a separate storage profile and end-to-end validation of signed uploads, playback, backup and restore. Cloudflare Workers hosting and a packaged cloud VM deployment are outside the v0.2.0 release scope.
 
 ### 16.3 Deployment packaging
 
-- Apple Silicon Mac mini/Docker Desktop is the primary target; Linux x86_64/Docker Engine is a compatibility path.
+- Apple Silicon macOS with Docker Desktop and Compose v2 is the primary release target. A Mac mini is recommended for an always-on host. Other compatible Apple Silicon Macs can use the same setup.
+- Linux x86_64 with Docker Engine and Compose v2 has passed container-level verification as a compatibility path. Release acceptance still requires the real Mac, SSD, and phone checks.
 - Record ARM64/AMD64 image support and tested environments; do not promise every NAS model.
 - Production web build, managed worker/beat/auth/storage/database, health checks, restart policies.
 - Pin validated dependencies/images; separate development hot reload/public port profiles.
@@ -704,7 +703,7 @@ OmniMemory backups do not include the complete Notion workspace, Obsidian vault,
 1. Choose state/media/temp directories and validate the disk.
 2. Create the first identity, invite the spouse, choose explicit sharing defaults once household grants are available.
 3. Select processing presets, enter server-side credentials, validate capabilities/budgets.
-4. Choose local/Tailscale access and optional Cloudflare.
+4. Set up local access and use private Tailscale Serve for remote access.
 5. Select an independent backup target and test it.
 6. Show API/MCP connection instructions; authorize assistant/text tools on their own sides.
 
@@ -1142,7 +1141,7 @@ Metrics aggregate locally by default. No automatic private-body analytics upload
 1. Actual Mac mini/RAM/disks/Docker paths/current code.
 2. Daily/weekly media volume, long audio/video duration, acceptable processing wait.
 3. Household sharing defaults and external text destination audiences.
-4. Whether default Tailscale suffices or Cloudflare is actually needed at launch.
+4. Verify private Tailscale access from both household phones over cellular.
 5. Processing budget/privacy and whether local inference is a hard requirement.
 6. Notion, Obsidian, or explicit per-document responsibilities; no assumption both must synchronize.
 7. Account/MCP/mobile/local-vault tool support in actual assistants.

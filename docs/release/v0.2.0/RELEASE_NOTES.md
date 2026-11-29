@@ -4,6 +4,22 @@ OmniMemory becomes a private household memory service: phones and devices
 add media and selected text, and assistants read evidence through a scoped
 API and MCP.
 
+## Home deployment
+
+The v0.2.0 release targets Apple Silicon macOS with Docker Desktop and
+Compose v2. A Mac mini is recommended for continuous use. Other compatible
+Apple Silicon Macs can use the same setup. Media uses local RustFS on the
+internal disk or an optional external SSD. Use private Tailscale Serve for
+Android and iPhone browser access away from home. The Mac needs to stay
+awake, online, and running the stack for remote access and processing.
+
+Docker Compose passed runtime checks on Linux x86_64 as a compatibility
+path. The [real Mac and phone checks](VALIDATION.md) are still pending.
+Cloudflare Tunnel and Access, R2 or other external S3 storage, and
+Cloudflare Workers hosting are outside the v0.2.0 deployment scope.
+
+[Home setup guide](../../home-runtime.md)
+
 ## Breaking changes
 
 - **Authentication is on by default.** Local-only development needs both

@@ -131,6 +131,9 @@ those photos manually. Below is a comparison based on research; please verify sp
 
 ## Quick Start
 
+For a continuously running household instance on Apple Silicon macOS, see the
+[v0.2 home setup guide](docs/home-runtime.md) and [draft release notes](docs/release/v0.2.0/RELEASE_NOTES.md).
+
 The easiest way to get started is using the OmniMemory CLI.
 
 ### Prerequisites

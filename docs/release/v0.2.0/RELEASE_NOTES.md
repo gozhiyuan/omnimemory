@@ -44,6 +44,11 @@ Cloudflare Workers hosting are outside the v0.2.0 deployment scope.
 4. Rebuild vectors if you change embedding profiles
    (`app.scripts.embedding_index`).
 
+Photos, videos and recordings from before the upgrade are added to the change
+feed (`created`, and `processed` once analyzed), after any existing entries, so
+an assistant reading `/memory/changes` or `get_changes` from cursor 0 sees the
+whole archive. Cursors already handed out keep their meaning.
+
 ## New
 
 Households and revocable sharing; durable processing jobs; resumable

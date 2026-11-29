@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..access import writable
 from ..auth import get_current_user_id
+from ..changes import record_change
 from ..config import get_settings
 from ..db.models import Device, SourceItem, User
 from ..db.session import get_session
@@ -378,6 +379,7 @@ async def ingest_device_item(
         UploadObject.user_id == device.user_id,
         UploadObject.device_id == device.id,
     ))
+    await record_change(session, device.user_id, "source_item", item_id, "created")
     await session.commit()
 
     payload = {

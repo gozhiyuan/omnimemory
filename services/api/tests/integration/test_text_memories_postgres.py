@@ -45,7 +45,7 @@ async def database():
         async with engine.begin() as connection:
             await connection.run_sync(lambda sync: User.__table__.create(sync))
             migrations = Path(__file__).resolve().parents[2] / "migrations"
-            for name in ("015_selective_text_memories.sql", "019_households_and_grants.sql"):
+            for name in ("015_selective_text_memories.sql", "018_memory_changes.sql", "019_households_and_grants.sql"):
                 for statement in (migrations / name).read_text().split(";"):
                     if statement.strip():
                         await connection.exec_driver_sql(statement)

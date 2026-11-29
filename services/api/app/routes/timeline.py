@@ -19,6 +19,7 @@ from ..access import readable, writable
 from ..auth import get_current_user_id
 from ..celery_app import celery_app
 from ..ai import transcribe_media
+from ..changes import record_change
 from ..config import get_settings
 from ..db.models import (
     DataConnection,
@@ -384,6 +385,7 @@ async def _persist_daily_summary_update(
                 DailySummary.summary_date == existing_summary_date,
             )
         )
+    await record_change(session, user_id, "processed_context", context.id, "corrected")
     await session.commit()
     await _sync_openclaw_summary_after_update(
         session=session,
@@ -1024,6 +1026,7 @@ async def reset_daily_summary(
         context_id=context.id,
         force_regen=True,
     )
+    await record_change(session, user_id, "processed_context", context.id, "processed")
     await session.commit()
     refreshed = await session.get(ProcessedContext, context.id)
     if not refreshed:
@@ -1751,6 +1754,7 @@ async def update_episode_detail(
         upsert_context_embeddings([context])
     except Exception as exc:  # pragma: no cover - external service dependency
         logger.warning("Episode embedding update failed for {}: {}", episode_id, exc)
+    await record_change(session, user_id, "processed_context", context.id, "corrected")
     await session.commit()
 
     summary_time = context.start_time_utc or context.event_time_utc or context.created_at
@@ -1860,6 +1864,11 @@ async def delete_timeline_item(
         canonical_item.canonical_item_id = canonical_item.id
 
     await session.delete(item)
+    await record_change(session, user_id, "source_item", item.id, "deleted")
+    for context_id in deleted_context_ids:
+        await record_change(session, user_id, "processed_context", UUID(context_id), "deleted")
+    for context in updated_contexts:
+        await record_change(session, user_id, "processed_context", context.id, "processed")
     await session.commit()
 
     for remaining_item_id in affected_episode_items.values():

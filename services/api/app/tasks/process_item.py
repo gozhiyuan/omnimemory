@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..celery_app import celery_app
 from ..db.models import ProcessedContext, SourceItem
+from ..changes import record_change
 from ..db.session import isolated_session
 from ..integrations.openclaw_sync import get_openclaw_sync
 from ..pipeline import run_pipeline
@@ -86,6 +87,7 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             await _sync_openclaw_contexts_for_item(session, item)
             item.processing_status = "completed"
             item.processed_at = datetime.utcnow()
+            await record_change(session, item.user_id, "source_item", item.id, "processed")
             await session.commit()
         except Exception as exc:
             await session.rollback()

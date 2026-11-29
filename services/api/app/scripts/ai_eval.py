@@ -9,7 +9,7 @@ uses, with the configured models. The report shows, per fixture: whether the
 call succeeded, whether the output was valid JSON (the pipeline needs it), which
 expected facts appeared, latency, tokens and estimated cost, plus a cost
 projection per 1,000 items. Costs come from token counts and the pricing table
-in app/ai/usage.py; check that table against the provider's current prices.
+in app/ai/usage.py (list prices checked 2026-11-29; recheck when they change).
 
 The cap is checked before every call and the run stops once spending reaches
 it, so it can be exceeded by at most one call (each fixture is a few seconds of

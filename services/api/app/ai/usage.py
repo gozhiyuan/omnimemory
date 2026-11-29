@@ -12,13 +12,24 @@ from ..db.models import AiUsageEvent
 from ..db.session import get_sessionmaker
 
 
+# Standard-tier list prices in USD per 1M tokens, checked 2026-11-29 against
+# https://ai.google.dev/gemini-api/docs/pricing and
+# https://platform.openai.com/docs/pricing. "audio_input" applies to audio
+# prompt tokens where the provider prices them separately; output prices
+# include thinking tokens. Long-prompt tiers (>200k tokens on Pro) are not
+# modeled. Models missing here are reported as unpriced, never guessed.
 PRICING_TABLE_USD_PER_1M = {
-    "gemini-2.5-flash-lite": {"input": 0.15, "output": 0.60},
-    "gemini-2.5-flash": {"input": 0.35, "output": 1.05},
-    "gemini-2.5-pro": {"input": 3.50, "output": 10.50},
-    "gemini-1.5-flash": {"input": 0.35, "output": 1.05},
-    "gemini-1.5-pro": {"input": 3.50, "output": 10.50},
-    "gemini-embedding-001": {"input": 0.10, "output": 0.00},
+    "gemini-2.5-flash-lite": {"input": 0.10, "audio_input": 0.30, "output": 0.40},
+    # gemini-2.5-flash and -pro are deprecated; Google bills them at their
+    # replacement models' rates from 2026-12-01.
+    "gemini-2.5-flash": {"input": 0.30, "audio_input": 1.00, "output": 2.50},
+    "gemini-2.5-pro": {"input": 1.25, "output": 10.00},
+    "gemini-3-flash-preview": {"input": 0.50, "audio_input": 1.00, "output": 3.00},
+    "gemini-3.1-flash-lite": {"input": 0.25, "audio_input": 0.50, "output": 1.50},
+    "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
+    "gemini-embedding-001": {"input": 0.15, "output": 0.00},
+    "text-embedding-3-small": {"input": 0.02, "output": 0.00},
+    "text-embedding-3-large": {"input": 0.13, "output": 0.00},
 }
 
 
@@ -26,11 +37,15 @@ def _normalize_model(model: str | None) -> str:
     return (model or "").strip()
 
 
-def estimate_cost_usd(model: str, prompt_tokens: int, output_tokens: int) -> Optional[float]:
+def estimate_cost_usd(
+    model: str, prompt_tokens: int, output_tokens: int, *, audio_prompt_tokens: int = 0,
+) -> Optional[float]:
     pricing = PRICING_TABLE_USD_PER_1M.get(_normalize_model(model))
     if not pricing:
         return None
-    input_cost = (prompt_tokens / 1_000_000) * pricing["input"]
+    audio = min(max(audio_prompt_tokens, 0), prompt_tokens)
+    audio_rate = pricing.get("audio_input", pricing["input"])
+    input_cost = ((prompt_tokens - audio) * pricing["input"] + audio * audio_rate) / 1_000_000
     output_cost = (output_tokens / 1_000_000) * pricing["output"]
     return round(input_cost + output_cost, 8)
 
@@ -65,6 +80,10 @@ def extract_usage_metadata(response: Any) -> Optional[dict[str, int]]:
         "generated_token_count",
         "completion_token_count",
     )
+    # Thinking tokens are billed at the output rate but reported separately.
+    thoughts = _extract_usage_value(usage, "thoughts_token_count")
+    if thoughts:
+        output_tokens = (output_tokens or 0) + thoughts
     total_tokens = _extract_usage_value(
         usage,
         "total_token_count",
@@ -78,7 +97,24 @@ def extract_usage_metadata(response: Any) -> Optional[dict[str, int]]:
         "prompt_tokens": int(prompt_tokens or 0),
         "output_tokens": int(output_tokens or 0),
         "total_tokens": int(total_tokens),
+        "audio_prompt_tokens": _audio_prompt_tokens(usage),
     }
+
+
+def _modality_name(modality: Any) -> str:
+    name = getattr(modality, "name", modality)
+    return str(name or "").upper()
+
+
+def _audio_prompt_tokens(usage: Any) -> int:
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else getattr(usage, "prompt_tokens_details", None)
+    total = 0
+    for entry in details or []:
+        modality = entry.get("modality") if isinstance(entry, dict) else getattr(entry, "modality", None)
+        count = entry.get("token_count") if isinstance(entry, dict) else getattr(entry, "token_count", None)
+        if _modality_name(modality) == "AUDIO" and isinstance(count, (int, float)):
+            total += int(count)
+    return total
 
 
 async def _write_usage_event(event: AiUsageEvent) -> None:
@@ -151,7 +187,8 @@ def log_usage_from_response(
     prompt_tokens = usage["prompt_tokens"]
     output_tokens = usage["output_tokens"]
     total_tokens = usage["total_tokens"]
-    cost_usd = estimate_cost_usd(model, prompt_tokens, output_tokens)
+    cost_usd = estimate_cost_usd(model, prompt_tokens, output_tokens,
+                                 audio_prompt_tokens=usage.get("audio_prompt_tokens", 0))
     log_ai_usage_event(
         user_id=user_id,
         item_id=item_id,
@@ -162,4 +199,28 @@ def log_usage_from_response(
         output_tokens=output_tokens,
         total_tokens=total_tokens,
         cost_usd=cost_usd,
+    )
+
+
+def log_usage_counts(
+    *,
+    user_id: UUID | str | None,
+    item_id: UUID | str | None,
+    provider: str,
+    model: str,
+    step_name: str,
+    prompt_tokens: int,
+    output_tokens: int = 0,
+) -> None:
+    """Record usage a provider reported as plain counts (e.g. OpenAI's ``usage``)."""
+    log_ai_usage_event(
+        user_id=user_id,
+        item_id=item_id,
+        provider=provider,
+        model=model,
+        step_name=step_name,
+        prompt_tokens=prompt_tokens,
+        output_tokens=output_tokens,
+        total_tokens=prompt_tokens + output_tokens,
+        cost_usd=estimate_cost_usd(model, prompt_tokens, output_tokens),
     )

@@ -55,8 +55,11 @@ REDIS_URL=redis://127.0.0.1:6379/0 QDRANT_URL=http://127.0.0.1:6333 \
 ## Reading the cost
 
 Costs are estimated from token counts and the pricing table in
-`app/ai/usage.py`, the same table the monthly budget uses. Check that table
-against the provider's current price list before relying on the projection;
-a call without measured usage is flagged. Per-1,000 projections scale short
+`app/ai/usage.py`, the same table the monthly budget uses. The table was
+checked against Google's and OpenAI's list prices on 2026-11-29; recheck it
+when a model or price changes. Audio prompt tokens are priced at the audio
+rate and thinking tokens at the output rate, as the providers bill them;
+long-prompt tiers (over 200k tokens on Pro models) are not modeled. A call
+without measured usage is flagged. Per-1,000 projections scale short
 fixtures: real videos and recordings cost more per item because cost grows
 with duration.

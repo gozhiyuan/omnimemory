@@ -14,7 +14,7 @@ from app.storage_access import upload_prefix, validate_object_key
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from tests.helpers import FakeResult, FakeSession, FakeStorage, override_get_session
+from tests.helpers import FakeResult, FakeSession, FakeStorage, override_get_session, install_fake_jobs
 
 USER_ID = UUID("12345678-1234-5678-1234-567812345678")
 
@@ -84,7 +84,7 @@ def test_download_preserves_owned_legacy_keys(monkeypatch):
 def test_read_only_key_cannot_upload_or_ingest(monkeypatch, endpoint, payload):
     session = FakeSession()
     client = configure(session, monkeypatch, scopes=["read"])
-    monkeypatch.setattr(upload_module.process_item, "delay", lambda *_: pytest.fail("Read-only key queued processing"))
+    install_fake_jobs(monkeypatch, upload_module, forbid="Read-only key queued processing")
     response = client.post(endpoint, json=payload)
     assert response.status_code == 403
     assert not session.committed
@@ -98,7 +98,7 @@ def test_read_only_key_can_download_owned_object(monkeypatch):
 def test_forged_ingest_is_not_persisted_or_queued(monkeypatch):
     session = FakeSession(results=[FakeResult(scalar=None)])
     client = configure(session, monkeypatch)
-    monkeypatch.setattr(upload_module.process_item, "delay", lambda *_: pytest.fail("Unauthorized reference queued processing"))
+    install_fake_jobs(monkeypatch, upload_module, forbid="Unauthorized reference queued processing")
     response = client.post("/upload/ingest", json={
         "storage_key": f"users/{USER_ID}/uploads/not-reserved.jpg", "item_type": "photo",
     })

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from time import perf_counter
-from typing import Any, Dict
+from typing import Any, Awaitable, Callable, Dict
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -147,6 +147,7 @@ async def run_pipeline(
     session: AsyncSession,
     item: SourceItem,
     payload: Dict[str, Any],
+    on_step_done: Callable[[str], Awaitable[None]] | None = None,
 ) -> PipelineArtifacts:
     settings = get_settings()
     storage = get_storage_provider()
@@ -183,5 +184,7 @@ async def run_pipeline(
             details = _step_details(step.name, item, artifacts)
             if details is not None:
                 logger.info("Pipeline step detail item={} step={} detail={}", item.id, step.name, details)
+        if on_step_done is not None:
+            await on_step_done(step.name)
         await session.commit()
     return artifacts

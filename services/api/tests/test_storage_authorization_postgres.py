@@ -142,7 +142,7 @@ async def test_ingest_consumes_reservation_and_deleted_source_cannot_be_referenc
 
     app.dependency_overrides[get_session] = current_session
     app.dependency_overrides[get_current_user] = lambda: AuthUser(id=owner, subject="test")
-    monkeypatch.setattr(upload_module.process_item, "delay", lambda _: SimpleNamespace(id="test-task"))
+    monkeypatch.setattr(celery_app, "send_task", lambda *_a, **_k: SimpleNamespace(id="test-task"))
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         response = await client.post("/upload/ingest", json={"storage_key": key, "item_type": "photo"})
     assert response.status_code == 200
@@ -194,8 +194,10 @@ async def test_alternate_http_ingest_paths_cannot_forge_storage_ownership(storag
     app.dependency_overrides[get_current_user] = lambda: AuthUser(id=owner, subject="test")
     monkeypatch.setattr(get_settings(), "openclaw_enabled", True)
     tasks = []
-    monkeypatch.setattr(celery_app, "send_task", lambda *_args, **_kwargs: tasks.append("openclaw"))
-    monkeypatch.setattr(devices_module.process_item, "delay", lambda _: tasks.append("device") or SimpleNamespace(id="test-task"))
+    # Every ingest path now dispatches through the durable job outbox.
+    monkeypatch.setattr(celery_app, "send_task", lambda _name, args=None, **_k: tasks.append(
+        "device" if args and args[0].get("storage_key", "").startswith("devices/") else "other"
+    ))
     monkeypatch.setattr(devices_module, "get_storage_provider", lambda: FakeStorage())
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         response = await client.post("/api/openclaw/ingest", json={"storage_key": victim_key, "item_type": "photo"})

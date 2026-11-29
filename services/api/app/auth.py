@@ -94,6 +94,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     # Regeneration that may spend model budget.
     ("POST", "/timeline/daily-summaries/{context_id}/reset"): "memory:reprocess",
     ("POST", "/settings/weekly-recap"): "memory:reprocess",
+    ("POST", "/timeline/items/{item_id}/reprocess"): "memory:reprocess",
     # Devices.
     ("POST", "/devices/pair"): "device:manage",
     # Settings, credentials, and integrations need an interactive session.

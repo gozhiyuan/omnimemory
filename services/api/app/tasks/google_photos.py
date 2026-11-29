@@ -25,7 +25,7 @@ from ..google_photos import (
     parse_google_timestamp,
 )
 from ..storage import get_storage_provider
-from .process_item import process_item
+from .. import jobs
 
 
 def _media_item_type(mime_type: Optional[str]) -> str:
@@ -184,8 +184,8 @@ async def _ingest_media_item(
         blob = response.content
     storage.store(storage_key, blob, mime_type)
 
-    process_item.delay(
-        {
+    async with isolated_session() as session:
+        await jobs.enqueue_and_dispatch(session, connection.user_id, source_item.id, {
             "item_id": str(source_item.id),
             "storage_key": storage_key,
             "item_type": source_item.item_type,
@@ -194,8 +194,7 @@ async def _ingest_media_item(
             "content_type": mime_type,
             "original_filename": filename,
             "provider_location": provider_location,
-        }
-    )
+        })
     return source_item.id
 
 

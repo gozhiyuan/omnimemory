@@ -10,7 +10,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
@@ -20,6 +20,7 @@ from ..auth import get_current_user_id
 from ..celery_app import celery_app
 from ..ai import transcribe_media
 from ..changes import record_change
+from ..forgetting import remember_forgotten
 from ..config import get_settings
 from ..db.models import (
     DataConnection,
@@ -1863,6 +1864,7 @@ async def delete_timeline_item(
             continue
         canonical_item.canonical_item_id = canonical_item.id
 
+    await remember_forgotten(session, user_id, item.provider, item.external_id)
     await session.delete(item)
     await record_change(session, user_id, "source_item", item.id, "deleted")
     for context_id in deleted_context_ids:
@@ -1897,3 +1899,99 @@ async def delete_timeline_item(
             logger.warning("Failed to refresh embeddings: {}", exc)
 
     return DeleteResponse(item_id=item_id, status="deleted")
+
+
+# --- Owner corrections (COR-01) and forgotten imports (LIFE-01) -------------
+
+class ItemCorrectionRequest(BaseModel):
+    event_time: datetime
+
+    @field_validator("event_time")
+    @classmethod
+    def _aware(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("event_time must include a timezone offset")
+        return value
+
+
+class ContextCorrectionRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    summary: Optional[str] = Field(default=None, max_length=20_000)
+    keywords: Optional[list[str]] = Field(default=None, max_length=50)
+
+
+class CorrectionResponse(BaseModel):
+    id: UUID
+    status: str = "corrected"
+
+
+@router.patch("/items/{item_id}", response_model=CorrectionResponse)
+async def correct_timeline_item(
+    item_id: UUID,
+    payload: ItemCorrectionRequest,
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> CorrectionResponse:
+    """Correct when something happened; derived records follow the human value."""
+    item = (await session.execute(
+        select(SourceItem).where(SourceItem.id == item_id, writable(SourceItem, user_id))
+    )).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    corrected = payload.event_time.astimezone(timezone.utc)
+    item.event_time_utc = corrected
+    # "manual" is preserved by the pipeline's event-time step on reprocess.
+    item.event_time_source, item.event_time_confidence = "manual", 1.0
+    contexts = (await session.execute(select(ProcessedContext).where(
+        writable(ProcessedContext, user_id),
+        ProcessedContext.is_episode.is_(False),
+        ProcessedContext.source_item_ids == [item.id],
+    ))).scalars().all()
+    for context in contexts:
+        context.event_time_utc = corrected
+    await session.flush()
+    if contexts:
+        try:
+            upsert_context_embeddings(list(contexts))
+        except Exception as exc:  # pragma: no cover - external service dependency
+            logger.warning("Embedding refresh after time correction failed for {}: {}", item.id, exc)
+    await record_change(session, user_id, "source_item", item.id, "corrected")
+    for context in contexts:
+        await record_change(session, user_id, "processed_context", context.id, "corrected")
+    await session.commit()
+    # Episodes and daily summaries are rebuilt from the corrected time.
+    celery_app.send_task("episodes.update_for_item", args=[str(item.id)])
+    return CorrectionResponse(id=item.id)
+
+
+@router.patch("/contexts/{context_id}", response_model=CorrectionResponse)
+async def correct_context(
+    context_id: UUID,
+    payload: ContextCorrectionRequest,
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> CorrectionResponse:
+    """Correct a machine description; reprocessing will not overwrite it."""
+    context = (await session.execute(
+        select(ProcessedContext).where(ProcessedContext.id == context_id, writable(ProcessedContext, user_id))
+    )).scalar_one_or_none()
+    if context is None:
+        raise HTTPException(status_code=404, detail="Context not found")
+    if payload.title is not None:
+        context.title = payload.title
+    if payload.summary is not None:
+        context.summary = payload.summary
+    if payload.keywords is not None:
+        context.keywords = payload.keywords
+    context.vector_text = build_vector_text(
+        context.title, context.summary, context.keywords or [], context_type=context.context_type,
+    )
+    context.processor_versions = {**(context.processor_versions or {}), "edited_by_user": True}
+    await session.flush()
+    try:
+        upsert_context_embeddings([context])
+    except Exception as exc:  # pragma: no cover - external service dependency
+        logger.warning("Embedding refresh after correction failed for {}: {}", context.id, exc)
+    await record_change(session, user_id, "processed_context", context.id, "corrected")
+    await session.commit()
+    return CorrectionResponse(id=context.id)

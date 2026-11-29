@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..access import writable
 from ..auth import get_current_user_id
 from ..changes import record_change
+from ..forgetting import is_forgotten
 from ..config import get_settings
 from ..db.models import Device, SourceItem, User
 from ..db.session import get_session
@@ -309,6 +310,10 @@ async def ingest_device_item(
     existing_item = existing.scalar_one_or_none()
     if existing_item and existing_item.storage_key == request.object_key:
         return DeviceIngestResponse(status="duplicate", item_id=str(existing_item.id))
+    if existing_item is None and await is_forgotten(session, device.user_id, "device", f"{device.id}:{request.seq}"):
+        # The owner deleted this capture; a device retry must not recreate it.
+        # "duplicate" tells firmware to stop resending.
+        return DeviceIngestResponse(status="duplicate")
 
     reservation = await session.execute(select(UploadObject).where(
         UploadObject.storage_key == request.object_key,

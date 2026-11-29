@@ -88,6 +88,9 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("POST", "/api/openclaw/ingest"): "memory:write",
     # Human corrections and curation.
     ("PATCH", "/memory/items/{memory_id}"): "memory:correct",
+    ("POST", "/memory/people"): "memory:correct",
+    ("PATCH", "/memory/people/{person_id}"): "memory:correct",
+    ("DELETE", "/memory/people/{person_id}"): "memory:correct",
     ("PATCH", "/timeline/daily-summaries/{context_id}"): "memory:correct",
     ("POST", "/timeline/daily-summaries/{context_id}/voice"): "memory:correct",
     ("PATCH", "/timeline/episodes/{episode_id}"): "memory:correct",

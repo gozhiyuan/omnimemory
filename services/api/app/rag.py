@@ -25,6 +25,7 @@ from .ai.prompts import (
 from .config import Settings, get_settings
 from .db.models import ProcessedContext
 from .pipeline.utils import ensure_tz_aware, parse_iso_datetime
+from .people import expand_query
 from .vectorstore import search_contexts
 
 logger = logging.getLogger(__name__)
@@ -890,13 +891,21 @@ async def retrieve_context_hits(
     recap_intent = _detect_recap_intent(query)
     activity_intent = _detect_activity_intent(query)
 
+    # People's names and aliases, in this owner's context only.
+    search_query = query
+    expansions: list[str] = []
+    if session is not None:
+        expansions = await expand_query(session, user_id, query)
+        if expansions:
+            search_query = f"{query} ({' / '.join(expansions)})"
+
     # Vector search with expanded limit for reranking
     candidate_limit = max(top_k * 4, 40)
     if recency_intent:
         candidate_limit = max(candidate_limit, top_k * 8, 80)
     shared_ids = await _shared_context_ids(session, user_id) if session is not None else []
     vector_candidates = search_contexts(
-        query,
+        search_query,
         limit=candidate_limit,
         user_id=str(user_id),
         shared_context_ids=shared_ids,
@@ -918,6 +927,19 @@ async def retrieve_context_hits(
         except Exception as exc:
             logger.warning("FTS search failed: %s", exc)
             fts_candidates = []
+
+    # Each alias expansion is its own full-text list (plainto_tsquery ANDs words).
+    for name in (expansions if session is not None else []):
+        try:
+            alias_hits = await _search_contexts_fts(
+                session, name, user_id=user_id, limit=max(settings.rag_fts_limit, top_k * 3),
+                start_time=start_time, end_time=end_time,
+            )
+        except Exception as exc:
+            logger.warning("Alias FTS search failed: %s", exc)
+            alias_hits = []
+        fts_candidates = fts_candidates + [hit for hit in alias_hits
+                                           if hit["context_id"] not in {c["context_id"] for c in fts_candidates}]
 
     cjk_candidates: list[dict[str, Any]] = []
     if session is not None and _cjk_terms(query):

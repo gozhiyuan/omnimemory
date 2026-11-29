@@ -4,19 +4,16 @@
 
 <div align="center">
   <h1>OmniMemory</h1>
-  <p>Open-source personal memory system that turns daily capture into searchable, summarized memories.</p>
-  <p>Every day we take many photos. OmniMemory converts them into memories automatically. With future hardware capture,
-  it will save even more of your life, and AI will help organize, summarize, and retrieve everything. The more you save,
-  the more it understands you.</p>
+  <p>A self-hosted memory layer for personal and household photos, recordings, videos, and selected text.</p>
 </div>
 
 <p align="center">
   <a href="#what-is-omnimemory">What is OmniMemory</a> |
-  <a href="#project-updates">Project Updates</a> |
+  <a href="#architecture">Architecture</a> |
   <a href="#key-features">Key Features</a> |
   <a href="#use-cases">Use Cases</a> |
   <a href="#hardware-capture-and-integrations">Hardware Capture</a> |
-  <a href="#quick-start">Quick Start</a> |
+  <a href="#recommended-first-setup">Recommended Setup</a> |
   <a href="#manual-setup-advanced">Manual Setup</a> |
   <a href="#repository-structure">Repository Structure</a> |
   <a href="#roadmap">Roadmap</a> |
@@ -27,85 +24,44 @@
 
 ## What is OmniMemory
 
-OmniMemory is a personal memory AI system (lifelog) with a FastAPI + Celery backend and a React + Vite frontend.
-It ingests photos, audio, and video; builds a timeline and search index; and lets you chat with your memories.
-It is designed to be local-first, production-ready, and extensible for hardware capture.
+OmniMemory preserves original media and selected text, processes them into searchable memories, and controls who can retrieve the evidence. Use its browser app for uploads, timeline, search, day summaries, and Family sharing.
 
-At its core, OmniMemory is simple: capture life, convert it into structured memories, and make it easy to find what
-matters later. As you save more moments, the system learns your preferences and context, making recall and summaries
-better over time. 
-I believe there will be more embodied intelligence hardware like AI glasses, pendants, and robotics with cameras to
-capture life. OmniMemory is built to organize those daily captures.
+## Architecture
 
-![feature.gif](demo_media/demo-gif.gif)
+```mermaid
+flowchart LR
+    P["Phone browser or device export"] -->|Upload media| M["OmniMemory · Memory layer"]
+    M -->|Selected media and text for processing| G["Gemini API"]
+    A["Assistant · Orchestration layer"] -->|Scoped Memory API or MCP| M
+    A -->|Approved journal writes| N["Notion or Obsidian · Text layer"]
+```
 
-## Project Updates
+- **OmniMemory** owns originals, transcripts, source references, memory search, and private and Family permissions. Save original excerpts or observations explicitly.
+- **The assistant** reads evidence and drafts the journal. Claude Code is the first MCP client for the household test. Direct hosted ChatGPT access is a separate milestone requiring MCP OAuth and a reachable endpoint.
+- **Notion or Obsidian** owns the finished journal and curated notes. The assistant writes there using a separate connection. Any optional copy in OmniMemory is an explicit save.
 
-- 2025-02: OpenClaw integration released for agent workflows and memory sync. OmniMemory extends OpenClaw by syncing daily image, video, and audio memories.
-
-![feature.gif](demo_media/demo-openclaw.gif)
+See the [release architecture](docs/release/v0.2.0/PLAN.md#5-architecture-and-primary-flows), [assistant clients](docs/mcp-clients.md), and [journal recipes](docs/recipes/assistant-recipes.md).
 
 ## Key Features
 
-**Multimodal AI Processing**
-- Gemini VLM analyzes photos, videos, and audio — extracting captions, keywords, entities, locations, and structured context from every upload.
-- Automatic transcription for audio and video files with segment-level timestamps.
-- Google Photos Picker API for bulk photo library sync.
-- HEIF/HEIC support for native iPhone photo imports.
-
-**Agentic Memory Retrieval (Google ADK)**
-- Multi-step agent chat built on Google ADK — goes beyond single-query RAG by building query plans, retrieving evidence across time ranges, and reasoning over results.
-- Specialized agent tasks: Cartoon Day Summary (illustrated recaps), Day Insights (pattern discovery), and Surprise Highlight (standout moment selection) — all with Gemini image generation.
-- Verifier step cross-checks agent responses against retrieved evidence to reduce hallucination.
-
-**Timeline, Episodes, and Summaries**
-- Day-by-day visual timeline with items automatically grouped into episodes (activity clusters).
-- AI-generated daily summaries with voice editing support — speak your corrections and they're transcribed and saved.
-- Scheduled weekly recaps that surface patterns and themes via Celery beat.
-
-**Vector Search and RAG**
-- Qdrant-powered vector similarity search across all processed contexts.
-- RAG retrieval pipeline with date filtering, provider filtering, and timezone-aware windowing.
-- Memory API endpoints (`/memory/*`) for external tool and agent access.
-
-**Integrations and Agent Ecosystem**
-- OpenClaw integration: syncs daily summaries and per-item contexts to local memory files, enabling agents to reference your life context without API calls.
-- Extensible skill system — OmniMemory ships as an OpenClaw skill for agent workflows.
-
-**Production-Ready Infrastructure**
-- Full-stack with FastAPI, Celery workers, and React 19 SPA.
-- OIDC authentication via Authentik with JWT validation.
-- Monitoring stack: Prometheus metrics, Grafana dashboards, and Flower for Celery task visibility.
-- Guided CLI (`omni setup` / `omni start`) for one-command local deployment.
-
-**Local-First and Self-Hosted**
-- All data stays on your machine — Postgres, Redis, Qdrant, and S3-compatible storage (RustFS) run locally in Docker.
-- Optional Supabase cloud storage as an alternative.
+- Upload photos, video, recordings, and selected text from the mobile web app. Resume interrupted large uploads. Optionally import selected media using Google Photos Picker.
+- Process media into transcripts, descriptions, and searchable contexts. Browse the timeline and retrieve day evidence bundles with source references.
+- Keep each household account private by default and share selected items with Family.
+- Track background processing and estimated AI spend. Back up and restore the home instance.
+- Retrieve evidence through the Memory API or authenticated MCP. Enable selected text capture separately when needed.
 
 ## Tech Stack
 
-- Backend: FastAPI, Celery, SQLAlchemy (asyncpg), Pydantic, Python 3.11+
-- AI: Gemini (via google-genai), Google ADK (agent framework)
-- Storage: Postgres, Redis, Qdrant, S3 (RustFS) or Supabase
-- Frontend: React 19, Vite, Framer Motion, Recharts, Lucide React
-- Monitoring: Flower, Prometheus, Grafana
-- Media: FFmpeg, Pillow (HEIF support)
-- Hardware: ESP32 firmware (PlatformIO)
-- Integrations: OpenClaw (agent memory sync)
-- Auth: Authentik OIDC (optional)
-- Testing: Pytest, Playwright
+| Area | v0.2 home stack |
+| --- | --- |
+| Web | React 19, Vite, TypeScript. Use the browser on Android and iPhone. |
+| API and jobs | FastAPI, Python, SQLAlchemy, Celery, Valkey for the broker, and FFmpeg for media handling. |
+| Storage and search | Postgres for records and permissions, local RustFS for media, and Qdrant for rebuildable vector indexes. |
+| AI processing | Gemini API for photo, video, and audio analysis, transcription, and the default text embedding profile. OpenAI embeddings are optional. |
+| Identity and access | OIDC with individual accounts, a loopback Nginx gateway, and private HTTPS through Tailscale Serve. |
+| Deployment and testing | Apple Silicon macOS with Docker Desktop and Compose v2. Pytest, Playwright, and Linux Compose checks cover software behavior. |
 
-## Use Cases
-
-- **Ingest memories**: Upload photos, videos, and audio directly from the app, or sync your Google Photos library via the Picker API. Gemini automatically analyzes each file and extracts context, keywords, and summaries.
-- **Timeline and episodes**: Browse a day-by-day visual timeline grouped into episodes. Each episode clusters related items (e.g., "Morning walk in the park", "Dinner at the Italian place") with AI-generated titles and summaries.
-- **Search and recall**: Vector search across all your memories. Ask "When did I last visit that cafe?" or "Show me sunsets from last month" and get relevant photos and context instantly.
-- **Daily summaries**: Auto-generated recaps of your day including highlights and episode breakdowns. Edit summaries with text or voice — voice input is transcribed and saved automatically.
-- **Weekly recaps**: Scheduled weekly digests that surface patterns and themes across your week, generated by Celery beat in the background.
-- **Chat with your memories**: Conversational RAG-powered chat over your entire memory graph. The agent mode (Google ADK) goes beyond simple retrieval — it builds a query plan, retrieves evidence from multiple time ranges, and reasons step-by-step to give precise answers like "You visited that cafe three times in January, here are the photos."
-- **AI-generated art**: Agent tasks like Cartoon Day Summary generate illustrated recaps of your day, Day Insights surfaces unexpected patterns, and Surprise Highlight picks a standout moment — all powered by Gemini image generation.
-- **Agent workflows with OpenClaw**: OpenClaw can query your memory stream via the `/memory/*` API. Daily summaries and per-item contexts sync to OpenClaw's local memory files so agents can reference your life context without extra API calls.
-- **Dashboard and observability**: At-a-glance dashboard with activity charts, recent items, and processing stats. Backend monitoring via Prometheus, Grafana, and Flower for Celery task visibility.
+The home profile stores originals locally. With Gemini processing enabled, OmniMemory sends the inputs needed for processing to Google. Existing OpenClaw integrations are documented under [legacy compatibility](legacy/README.md).
 
 ## Hardware Capture and Integrations (Ongoing)
 
@@ -129,12 +85,13 @@ those photos manually. Below is a comparison based on research; please verify sp
 
 ---
 
-## Quick Start
+## Recommended First Setup
 
-For a continuously running household instance on Apple Silicon macOS, see the
-[v0.2 home setup guide](docs/home-runtime.md) and [draft release notes](docs/release/v0.2.0/RELEASE_NOTES.md).
+Use an **Apple Silicon Mac mini + Docker Desktop + Tailscale Serve + Gemini API + Claude Code + one private Notion test page**. Use local RustFS on the internal disk for a few test files, or mount an external SSD for the archive. Use one OIDC identity per person.
 
-The easiest way to get started is using the OmniMemory CLI.
+Follow the [household test setup](docs/recipes/assistant-recipes.md#recommended-first-setup) for the exact order, then record your results in the [v0.2 validation checklist](docs/release/v0.2.0/VALIDATION.md). If you prefer local Markdown for your journal, use Obsidian as the text destination.
+
+## Developer Quick Start
 
 ### Prerequisites
 
@@ -161,35 +118,8 @@ The setup wizard will prompt you for:
 - Google Photos sync (optional)
 - Google Cloud APIs (optional) for Vision OCR and Maps
 - Authentication (optional) via Authentik OIDC
-- OpenClaw integration (optional)
 
-### Integrate with OpenClaw
-OmniMemory can integrate with OpenClaw. You can enable openclaw during `omni setup`, and then
-`omni start` can copy the skill files under `docs/openclaw/skills` to OpenClaw skills folder.  
-
-You will also need to enable the skills in `openclaw.json` and restart openclaw if need. If you have enable the authentication, you'll also need to get the omnimemory token first in the Settings page, and copy it there.
-```
-"skills": {
-    "install": {
-      "nodeManager": "npm"
-    },
-    "entries": {
-      "bird": {
-        "enabled": false
-      },
-      "nano-banana-pro": {
-        "apiKey": ""
-      },
-      "omnimemory": {
-        "enabled": true,
-        "env": {
-          "OMNIMEMORY_API_URL": "http://localhost:8000",
-          "OMNIMEMORY_API_TOKEN": "omni_sk_xxx"
-        }
-      }
-    }
-  },
-```
+The developer wizard still offers an OpenClaw compatibility option. Choose **No** for the v0.2 workflow.
 
 ### What Gets Started
 
@@ -345,7 +275,7 @@ uv run python -m app.scripts.claim_legacy_data --to <uuid> --apply
 ### Docker Compose Notes
 
 - `docker-compose.yml` at repo root is the source of truth for local infra; `make dev-up` uses it.
-- API/worker/beat services run locally for now and are not wired into Compose.
+- The development profile runs API/worker/beat locally. The household profile puts them in [home Compose](compose.home.yml).
 - `make authentik-up` starts the local OIDC provider. `make observability` starts Prometheus/Grafana/celery-exporter.
 - Prometheus scrape config lives in `orchestration/prometheus.yml` (uncomment API job when `/metrics` is active in Docker).
 
@@ -358,16 +288,12 @@ uv run python -m app.scripts.claim_legacy_data --to <uuid> --apply
 - `apps/cli/` - OmniMemory CLI for guided setup
 - `apps/esp32/` - ESP32 firmware for hardware capture
 - `orchestration/` - Docker Compose stack for infra services
-- `docs/` - Design docs, hardware notes, and integrations like OpenClaw skills
-- `legacy/` - Archived planning docs and research notes
+- `docs/` - Setup guides, release plans, architecture, and client integrations
+- `legacy/` - Archived research and the compatibility inventory
 
 ## Roadmap
 
-- ESP32 camera integrations
-- Remember people feature
-- Improved long-range memory linking and clustering
-- Smarter daily and weekly summaries
-- More OpenClaw skills and agent workflows
+See the [v0.2.0 release plan](docs/release/v0.2.0/PLAN.md) and [draft release notes](docs/release/v0.2.0/RELEASE_NOTES.md). Later milestones include voice-log linking, richer source links, and hosted assistant access.
 
 ## License
 

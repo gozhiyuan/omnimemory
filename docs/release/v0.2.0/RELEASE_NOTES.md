@@ -1,8 +1,8 @@
 # OmniMemory v0.2.0 release notes (draft)
 
-OmniMemory becomes a private household memory service: phones and devices
-add media and selected text, and assistants read evidence through a scoped
-API and MCP.
+OmniMemory is the household memory layer. It ingests media and selected text, preserves their source evidence, and lets the browser and authorized assistants retrieve memories. The assistant composes journal entries and writes to the chosen text app through its own connection.
+
+[Architecture diagram](../../../README.md#architecture) · [Recommended test setup](../../recipes/assistant-recipes.md#recommended-first-setup)
 
 ## Home deployment
 
@@ -19,6 +19,11 @@ Cloudflare Tunnel and Access, R2 or other external S3 storage, and
 Cloudflare Workers hosting are outside the v0.2.0 deployment scope.
 
 [Home setup guide](../../home-runtime.md)
+
+The first assistant test uses Claude Code with an OmniMemory API key and a
+private Notion test page. Obsidian is the local Markdown alternative. Hosted
+ChatGPT access is a separate milestone. The home profile disables both
+OpenClaw API routes and automatic file sync. [Legacy compatibility](../../../legacy/README.md)
 
 ## Breaking changes
 

@@ -10,6 +10,8 @@ key (`omni_sk_...`) or an OIDC access token from your identity provider.
 | Hosted assistants that require OAuth discovery for remote MCP servers | **Not supported yet**: OmniMemory does not publish OAuth authorization-server metadata for MCP |
 | Clients reaching a Tailscale-only address from cloud servers | Not reachable: Tailscale is private by design |
 
+The first household setup uses Claude Code running on a computer with tailnet access. See the [recommended test recipe](recipes/assistant-recipes.md#recommended-first-setup) for the Notion or Obsidian handoff. Hosted ChatGPT can draft from evidence you manually select and paste.
+
 ## Recommended key
 
 Create a key in Settings with `memory:read` only. Add `memory:write` only if

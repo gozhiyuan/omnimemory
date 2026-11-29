@@ -6,6 +6,8 @@ The primary v0.2.0 home deployment is Apple Silicon macOS with Docker Desktop an
 
 This profile runs the home stack separately from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel or migrate an existing media disk. Backups, verification and restore are covered in [backup-restore.md](backup-restore.md) and by `omni home backup|verify|restore`.
 
+For Gemini, Claude Code, and a single journal destination, follow the [recommended household test setup](recipes/assistant-recipes.md#recommended-first-setup).
+
 ## Configure a new test instance
 
 1. Install Docker Desktop with Compose v2 on the Mac. Keep the existing production instance separate while testing this profile. Configure Docker Desktop file sharing for the selected media directory.

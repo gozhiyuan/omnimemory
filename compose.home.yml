@@ -43,6 +43,7 @@ x-api-environment: &api-environment
   # Pinned for the home runtime: these override omnimemory.yaml.
   AGENT_ENABLED: "false"
   OPENCLAW_ENABLED: "false"
+  OPENCLAW_SYNC_MEMORY: "false"
   PIPELINE_LOG_DETAILS: "false"
 
 x-config-volume: &config-volume

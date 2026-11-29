@@ -1,9 +1,27 @@
 # Assistant recipes (APP-01 to APP-04)
 
-These are workflows for an assistant (ChatGPT, Claude, or another MCP client)
-that connects to OmniMemory and, separately, to your text tools. OmniMemory
-supplies evidence; it never writes to Notion or Obsidian and holds no
-credentials for them.
+OmniMemory supplies source evidence. An assistant uses that evidence to draft or update text in a separate journal app. Keep the journal app authorization in the assistant and approve the journal destination before writing.
+
+## Recommended first setup
+
+Use **Mac mini + local RustFS + Tailscale Serve + Gemini API + Claude Code + Notion** for the first household test. The [architecture diagram](../../README.md#architecture) shows which component owns each part.
+
+1. **Start the home stack.** Use an Apple Silicon Mac, Docker Desktop, and the [home setup guide](../home-runtime.md). Use the internal disk for a few synthetic files or configure the media SSD if it is ready. Use your existing OIDC provider, or set up Authentik separately with a public PKCE client. Give each person their own login. Test the web app on the phone over [private Tailscale HTTPS](../remote-access.md).
+2. **Verify Gemini processing.** Put a dedicated Gemini API key in `.env.home`. In `omnimemory.yaml`, use a Gemini model that your API project can call for each of photo, audio, and video analysis. A working project can start with the repository's configured models. New projects can have restricted access to Gemini 2.5 models. Check availability before importing personal media. If you use a replacement, verify the spend table and run the [synthetic evaluation](../ai-evaluation.md) before relying on estimated budgets. Keep the existing embedding profile if it works. Use the [index migration guide](../embedding-profiles.md) if you change it.
+3. **Connect Claude Code.** Run the client on the Mac or another computer on your tailnet. Set `mcp.enabled: true` in `omnimemory.yaml`, restart the home stack, and use a key with `memory:read` from your own account. Follow [MCP client setup](../mcp-clients.md) and use `/mcp` in Claude Code to check the connection. If testing "remember this", separately enable text capture in the app and MCP, then use a key with the additional `memory:write` scope.
+4. **Choose one journal destination.** Start with a private Notion test page. Add Notion to Claude Code, then use `/mcp` in Claude Code to complete Notion OAuth. Use a test workspace or an account whose accessible content matches the intended test. OmniMemory does not receive the Notion credentials. [Notion MCP setup](https://developers.notion.com/guides/mcp/get-started-with-mcp)
+
+   ```bash
+   claude mcp add --transport http notion https://mcp.notion.com/mcp
+   ```
+
+5. **Run one test day.** Upload a test photo and voice memo from the phone. Confirm they finish processing and are searchable. Ask Claude Code to read that day from OmniMemory, draft a short journal with source IDs and coverage notes, then write it to the named Notion test page after you approve it. Check the finished page. Repeat the read with a key from the second household account to verify that private evidence is excluded. Record your results in the [validation checklist](../release/v0.2.0/VALIDATION.md).
+
+**Obsidian alternative.** Choose Obsidian if you want a local Markdown journal. Have Claude Code write the approved draft to one test folder in the vault. The same Gemini, OmniMemory, and MCP setup applies. Pick one authoritative destination for each journal.
+
+**ChatGPT option.** Use your ChatGPT conversation for drafting by manually pasting the OmniMemory evidence you want to share. You can paste the finished draft into Notion or Obsidian. Direct hosted access to OmniMemory is a separate milestone, as described in the [MCP client matrix](../mcp-clients.md). The manual workflow also lets you copy a selected ChatGPT excerpt into OmniMemory when you want to preserve it as original memory.
+
+Provider reference for new projects: [Google's Gemini 2.5 access note](https://discuss.ai.google.dev/t/subject-gemini-api-all-models-return-no-longer-available-to-new-users-404-despite-active-billing/178572/2) and the [Gemini model catalog](https://ai.google.dev/gemini-api/docs/models).
 
 ## 1. "Write today's journal" (APP-01)
 

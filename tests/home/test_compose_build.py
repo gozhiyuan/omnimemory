@@ -39,6 +39,13 @@ class ComposeBuildTests(unittest.TestCase):
         for name in ("api", "worker", "beat", "backup", "storage-init"):
             self.assertEqual(services[name].get("pull_policy"), "never", name)
 
+    def test_openclaw_routes_and_sync_are_disabled_in_the_home_profile(self):
+        services = resolved_services()
+        for name in ("api", "worker", "beat"):
+            env = services[name]["environment"]
+            self.assertEqual(env["OPENCLAW_ENABLED"], "false", name)
+            self.assertEqual(env["OPENCLAW_SYNC_MEMORY"], "false", name)
+
 
 if __name__ == "__main__":
     unittest.main()

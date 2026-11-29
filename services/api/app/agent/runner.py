@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from loguru import logger
 from sqlalchemy import select
 
+from ..access import readable
 from ..config import get_settings
 from ..db.models import ProcessedContext
 from ..pipeline.utils import ensure_tz_aware
@@ -128,7 +129,7 @@ async def run_agent_message(
         if context_ids:
             stmt = select(ProcessedContext).where(
                 ProcessedContext.id.in_(context_ids),
-                ProcessedContext.user_id == user_id,
+                readable(ProcessedContext, user_id),
             )
             rows = await session.execute(stmt)
             contexts_by_id = {str(context.id): context for context in rows.scalars().all()}

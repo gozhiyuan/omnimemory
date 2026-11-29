@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy import Text, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .access import readable
 from .ai import summarize_text_with_gemini
 from .ai.prompts import (
     build_lifelog_date_range_prompt,
@@ -640,7 +641,7 @@ async def _search_contexts_fts(
     stmt = (
         select(ProcessedContext, rank.label("rank"))
         .where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             document.op("@@")(tsquery),
         )
         .order_by(rank.desc(), ProcessedContext.event_time_utc.desc())

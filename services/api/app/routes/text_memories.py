@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..auth import AuthUser, get_current_user, require_scope
 from ..config import get_settings
 from ..db.session import get_session
@@ -288,7 +289,7 @@ async def search_text_memories(
 ) -> TextMemorySearchResponse:
     require_scope(user, "memory:read")
     statement = select(TextMemory).where(
-        TextMemory.user_id == user.id, TextMemory.deleted_at.is_(None)
+        readable(TextMemory, user.id), TextMemory.deleted_at.is_(None)
     )
     query = request.query.strip()
     if query:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -61,37 +62,101 @@ def require_session_user(user: AuthUser) -> None:
         raise HTTPException(status_code=403, detail="API-key management requires an interactive session.")
 
 
-READ_ONLY_POST_PATHS = frozenset({
-    "/memory/search", "/memory/items/search", "/storage/download-url", "/search",
-})
+SESSION = "session"
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# Every authenticated mutation route declares its capability here; a test
+# fails when a route is missing or stale. Unmatched mutations fall back to the
+# broad historical `write` scope, so an undeclared route is never more open.
+ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
+    # Read-only queries that use POST bodies.
+    ("POST", "/memory/search"): "memory:read",
+    ("POST", "/memory/items/search"): "memory:read",
+    ("POST", "/storage/download-url"): "memory:read",
+    ("POST", "/api/openclaw/search"): "memory:read",
+    ("POST", "/api/openclaw/search-advanced"): "memory:read",
+    # Ingestion.
+    ("POST", "/memory/ingest"): "memory:write",
+    ("POST", "/upload/ingest"): "memory:write",
+    ("POST", "/upload/ingest/batch"): "memory:write",
+    ("POST", "/storage/upload-url"): "memory:write",
+    ("POST", "/api/openclaw/ingest"): "memory:write",
+    # Human corrections and curation.
+    ("PATCH", "/memory/items/{memory_id}"): "memory:correct",
+    ("PATCH", "/timeline/daily-summaries/{context_id}"): "memory:correct",
+    ("POST", "/timeline/daily-summaries/{context_id}/voice"): "memory:correct",
+    ("PATCH", "/timeline/episodes/{episode_id}"): "memory:correct",
+    ("POST", "/timeline/highlights"): "memory:correct",
+    ("DELETE", "/timeline/highlights/{highlight_date}"): "memory:correct",
+    # Forgetting.
+    ("DELETE", "/memory/items/{memory_id}"): "memory:delete",
+    ("DELETE", "/timeline/items/{item_id}"): "memory:delete",
+    # Regeneration that may spend model budget.
+    ("POST", "/timeline/daily-summaries/{context_id}/reset"): "memory:reprocess",
+    ("POST", "/settings/weekly-recap"): "memory:reprocess",
+    # Devices.
+    ("POST", "/devices/pair"): "device:manage",
+    # Settings, credentials, and integrations need an interactive session.
+    ("PUT", "/settings"): SESSION,
+    ("POST", "/settings/api-keys"): SESSION,
+    ("DELETE", "/settings/api-keys/{key_id}"): SESSION,
+    ("PUT", "/api/openclaw/prompts/{name}"): SESSION,
+    ("DELETE", "/api/openclaw/prompts/{name}"): SESSION,
+    ("PATCH", "/api/openclaw/settings"): SESSION,
+    ("POST", "/integrations/google/photos/sync"): SESSION,
+    ("POST", "/integrations/google/photos/picker-session"): SESSION,
+    ("POST", "/integrations/google/photos/disconnect"): SESSION,
+    # Chat and agents write sessions and may call models; no granular scope yet.
+    ("POST", "/chat"): "legacy:write",
+    ("POST", "/chat/image"): "legacy:write",
+    ("POST", "/chat/agents/cartoon"): "legacy:write",
+    ("POST", "/chat/agents/insights"): "legacy:write",
+    ("POST", "/chat/agents/surprise"): "legacy:write",
+    ("POST", "/chat/attachments"): "legacy:write",
+    ("POST", "/chat/feedback"): "legacy:write",
+    ("POST", "/agent/chat"): "legacy:write",
+}
+
+
+def _template_pattern(template: str) -> re.Pattern[str]:
+    parts = re.split(r"(\{[^}]+\})", template)
+    return re.compile("^" + "".join("[^/]+" if part.startswith("{") else re.escape(part) for part in parts) + "$")
+
+
+_TEMPLATE_PATTERNS = [
+    (method, _template_pattern(template), capability)
+    for (method, template), capability in ROUTE_CAPABILITIES.items()
+]
+
+
+def _mutation_capability(method: str, template: str | None, path: str) -> str:
+    if template is not None and (method, template) in ROUTE_CAPABILITIES:
+        return ROUTE_CAPABILITIES[(method, template)]
+    for declared_method, pattern, capability in _TEMPLATE_PATTERNS:
+        if declared_method == method and pattern.match(path):
+            return capability
+    return "legacy:write"
+
+
+def _read_requires_session(path: str) -> bool:
+    return path.startswith("/settings/api-keys") or (
+        path.startswith("/integrations/") and not path.endswith("/status")
+    )
 
 
 def enforce_request_scope(request: Request, user: AuthUser) -> None:
-    path = request.url.path.rstrip("/")
-    if path.startswith("/settings/api-keys") or (
-        (path == "/settings" and request.method not in {"GET", "HEAD", "OPTIONS"})
-        or path.startswith("/integrations/") and not path.endswith("/status")
-    ):
+    path = request.url.path.rstrip("/") or "/"
+    if request.method in READ_METHODS:
+        if _read_requires_session(path):
+            require_session_user(user)
+            return
+        require_scope(user, "memory:read")
+        return
+    template = getattr(request.scope.get("route"), "path", None)
+    capability = _mutation_capability(request.method, template, path)
+    if capability == SESSION:
         require_session_user(user)
-    is_read = request.method in {"GET", "HEAD", "OPTIONS"} or (
-        request.method == "POST" and path in READ_ONLY_POST_PATHS
-    )
-    if is_read:
-        capability = "memory:read"
-    elif request.method == "POST" and path in {
-        "/memory/ingest", "/upload/ingest", "/upload/ingest/batch", "/storage/upload-url",
-    }:
-        capability = "memory:write"
-    elif path.startswith("/devices/"):
-        capability = "device:manage"
-    elif request.method == "DELETE":
-        capability = "memory:delete"
-    elif "reprocess" in path or "regenerate" in path:
-        capability = "memory:reprocess"
-    elif request.method in {"PATCH", "PUT"} and path.startswith(("/memory/", "/timeline/")):
-        capability = "memory:correct"
-    else:
-        capability = "legacy:write"
+        return
     require_scope(user, capability)
 
 

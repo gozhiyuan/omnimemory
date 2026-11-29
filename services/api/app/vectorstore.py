@@ -14,6 +14,7 @@ from loguru import logger
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 
+from .access import vector_owner_filter
 from .config import get_settings
 from .ai.usage import log_usage_from_response
 
@@ -249,9 +250,10 @@ def _build_filter(
                 return None
         return None
 
-    must: list[qmodels.FieldCondition] = []
-    if user_id:
-        must.append(qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=user_id)))
+    owner = vector_owner_filter(user_id)
+    must: list[qmodels.FieldCondition] = [
+        qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=owner))
+    ]
     if is_episode is not None:
         must.append(qmodels.FieldCondition(key="is_episode", match=qmodels.MatchValue(value=is_episode)))
     if context_type:

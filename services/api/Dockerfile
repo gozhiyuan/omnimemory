@@ -29,6 +29,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY app ./app
 COPY migrations ./migrations
+# Synthetic fixtures for `python -m app.scripts.ai_eval` (about 200 KB).
+COPY eval ./eval
 
 # Create virtual environment and install dependencies
 RUN uv sync --locked --no-dev

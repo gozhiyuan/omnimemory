@@ -7,7 +7,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,8 @@ from ..db.models import ApiKey, UserSettings
 
 
 from ..access import owned
-from ..budgets import budget_status
+from ..auth import AuthUser, get_current_user, require_session_user
+from ..budgets import budget_status, month_breakdown, set_monthly_budget
 from ..db.models import ApiKey, SourceItem, UserSettings
 from ..db.session import get_session
 from ..recaps import resolve_week_window
@@ -336,19 +337,28 @@ async def list_audit_events(
     ])
 
 
+class AiBudgetStep(BaseModel):
+    step: str
+    model: str
+    events: int
+    cost_usd: float
+
+
 class AiBudgetResponse(BaseModel):
     month_start: datetime
     budget_usd: Optional[float]
     spent_usd: float
     paused: bool
     paused_items: int
+    by_step: list[AiBudgetStep] = []
 
 
-@router.get("/settings/ai-budget", response_model=AiBudgetResponse)
-async def get_ai_budget(
-    user_id: UUID = Depends(get_current_user_id),
-    session: AsyncSession = Depends(get_session),
-) -> AiBudgetResponse:
+class AiBudgetUpdate(BaseModel):
+    # null removes this person's budget (the server default, if any, applies).
+    budget_usd: Optional[float] = Field(..., ge=0, le=100_000)
+
+
+async def _ai_budget(session: AsyncSession, user_id: UUID) -> AiBudgetResponse:
     status = await budget_status(session, user_id)
     paused_items = (await session.execute(
         select(func.count()).select_from(SourceItem)
@@ -356,4 +366,24 @@ async def get_ai_budget(
     )).scalar_one()
     return AiBudgetResponse(month_start=status.month_start, budget_usd=status.budget_usd,
                             spent_usd=round(status.spent_usd, 6), paused=status.exceeded,
-                            paused_items=paused_items)
+                            paused_items=paused_items,
+                            by_step=await month_breakdown(session, user_id, status.month_start))
+
+
+@router.get("/settings/ai-budget", response_model=AiBudgetResponse)
+async def get_ai_budget(
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> AiBudgetResponse:
+    return await _ai_budget(session, user_id)
+
+
+@router.put("/settings/ai-budget", response_model=AiBudgetResponse)
+async def update_ai_budget(
+    payload: AiBudgetUpdate,
+    user: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> AiBudgetResponse:
+    require_session_user(user)
+    await set_monthly_budget(session, user.id, payload.budget_usd)
+    return await _ai_budget(session, user.id)

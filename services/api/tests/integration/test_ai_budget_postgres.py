@@ -151,3 +151,72 @@ async def test_paused_items_resume_when_back_under_budget_and_status_is_visible(
     assert status["paused_items"] == 0 and status["paused"] is False
     async with database() as session:
         assert (await session.get(SourceItem, item)).processing_status == "pending"
+
+
+async def _client(database, user_id, **auth):
+    async def current():
+        async with database() as value:
+            yield value
+
+    app.dependency_overrides[get_session] = current
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(id=user_id, subject="o", **auth)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+@pytestmark_db
+async def test_budget_is_set_and_cleared_without_touching_other_settings(database):
+    owner, _ = await _owner(database, budget=1.0)
+    async with database() as session:
+        stored = (await session.execute(select(UserSettings).where(UserSettings.user_id == owner))).scalar_one()
+        stored.settings = {"ai": {"monthly_budget_usd": 1.0}, "preferences": {"timezone": "Asia/Shanghai"}}
+        await session.commit()
+    try:
+        async with await _client(database, owner) as client:
+            updated = await client.put("/settings/ai-budget", json={"budget_usd": 25})
+            assert updated.status_code == 200, updated.text
+            assert updated.json()["budget_usd"] == 25.0
+            assert (await client.put("/settings/ai-budget", json={"budget_usd": -1})).status_code == 422
+            cleared = await client.put("/settings/ai-budget", json={"budget_usd": None})
+            assert cleared.json()["budget_usd"] is None
+    finally:
+        app.dependency_overrides.clear()
+    async with database() as session:
+        stored = (await session.execute(select(UserSettings).where(UserSettings.user_id == owner))).scalar_one()
+    assert stored.settings["preferences"] == {"timezone": "Asia/Shanghai"}
+    assert stored.settings["ai"] == {"monthly_budget_usd": None}
+
+
+@pytestmark_db
+async def test_changing_the_budget_needs_an_interactive_session(database):
+    owner, _ = await _owner(database)
+    try:
+        async with await _client(database, owner, credential_type="api_key",
+                                 claims={"api_key_id": "k", "scopes": ["memory:read", "memory:write"]}) as client:
+            response = await client.put("/settings/ai-budget", json={"budget_usd": 5})
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 403
+
+
+@pytestmark_db
+async def test_budget_status_breaks_this_month_down_by_step_and_model(database):
+    owner, _ = await _owner(database, budget=2.0)
+    async with database() as session:
+        session.add_all([
+            AiUsageEvent(user_id=owner, provider="gemini", model="flash-lite", step_name="vlm", cost_usd=0.30),
+            AiUsageEvent(user_id=owner, provider="gemini", model="flash-lite", step_name="vlm", cost_usd=0.20),
+            AiUsageEvent(user_id=owner, provider="gemini", model="flash-lite", step_name="transcription", cost_usd=0.25),
+            AiUsageEvent(user_id=owner, provider="gemini", model="embedding", step_name="embedding", cost_usd=0.01,
+                         created_at=datetime(2020, 1, 1, tzinfo=UTC)),  # an earlier month is not counted
+        ])
+        await session.commit()
+    try:
+        async with await _client(database, owner) as client:
+            status = (await client.get("/settings/ai-budget")).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert status["spent_usd"] == pytest.approx(0.75)
+    assert status["by_step"] == [
+        {"step": "vlm", "model": "flash-lite", "events": 2, "cost_usd": pytest.approx(0.50)},
+        {"step": "transcription", "model": "flash-lite", "events": 1, "cost_usd": pytest.approx(0.25)},
+    ]

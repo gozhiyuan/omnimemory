@@ -121,6 +121,9 @@ export const coerceSettings = (
   const resolvedProvider =
     provider === 'google_photos' || provider === 'local' ? provider : defaults.ingest.defaultProvider;
   return {
+    // Keep settings this app does not manage (such as the server's ai budget):
+    // saving is a full replace, so dropping them here would erase them.
+    ...(raw as Record<string, unknown>),
     profile: { ...defaults.profile, ...rawProfile },
     preferences: { ...defaults.preferences, ...(raw.preferences ?? {}) },
     appearance: { ...defaults.appearance, ...(raw.appearance ?? {}) },

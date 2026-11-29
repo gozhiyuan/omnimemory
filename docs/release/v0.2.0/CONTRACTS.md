@@ -25,7 +25,7 @@
 
 ## Access policy
 
-- `app/access.py` is the single policy for shareable memory models (`SourceItem`, `ProcessedContext`, `DerivedArtifact`, `TextMemory`). Viewer queries filter with `readable(model, user_id)`; owner mutations with `writable(model, user_id)`. Both are owner-only today; Family grants extend `readable()` only. A test fails when a viewer path filters these models directly. Background tasks, pipeline steps, and admin scripts act as the owner and are exempt.
+- `app/access.py` is the single policy for shareable memory models (`SourceItem`, `ProcessedContext`, `DerivedArtifact`, `TextMemory`). Viewer queries filter with `readable(model, user_id)`; owner mutations with `writable(model, user_id)`. `readable()` adds active household grants (migration 019) for members while both owner and viewer belong to the household; `writable()` stays owner-only; `owned()` serves personal views such as dashboard counts. Grants are created and revoked only by the owner in an interactive session. See [Family sharing](../../family-sharing.md). A test fails when a viewer path filters these models directly. Background tasks, pipeline steps, and admin scripts act as the owner and are exempt.
 - Personal records (settings, API keys, chat sessions, usage, upload reservations) are never shared and keep direct owner filters.
 - Vector queries must name an owner; `vector_owner_filter()` refuses unscoped searches.
 - Every authenticated mutation route declares its capability in `auth.ROUTE_CAPABILITIES`, keyed by method and route template. A test fails on undeclared or stale entries. Undeclared mutations fall back to the broad historical `write` scope.

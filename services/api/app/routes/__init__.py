@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from . import agent, chat, dashboard, devices, health, integrations, memory, openclaw, search, settings, storage, text_memories, timeline, upload
+from . import agent, chat, dashboard, devices, health, integrations, memory, openclaw, search, settings, sharing, storage, text_memories, timeline, upload
 
 
 def get_api_router() -> APIRouter:
@@ -13,6 +13,7 @@ def get_api_router() -> APIRouter:
     router.include_router(agent.router, prefix="/agent", tags=["agent"])
     router.include_router(memory.router, prefix="/memory", tags=["memory"])
     router.include_router(text_memories.router, prefix="/memory", tags=["text memories"])
+    router.include_router(sharing.router, tags=["sharing"])
     router.include_router(integrations.router, tags=["integrations"])
     router.include_router(openclaw.router, prefix="/api/openclaw", tags=["openclaw"])
     router.include_router(search.router, prefix="/search", tags=["search"])

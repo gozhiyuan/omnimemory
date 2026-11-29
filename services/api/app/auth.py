@@ -106,6 +106,13 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("POST", "/integrations/google/photos/sync"): SESSION,
     ("POST", "/integrations/google/photos/picker-session"): SESSION,
     ("POST", "/integrations/google/photos/disconnect"): SESSION,
+    # Household membership and Family sharing: only the person, interactively.
+    ("POST", "/households"): SESSION,
+    ("POST", "/households/invitations"): SESSION,
+    ("POST", "/households/join"): SESSION,
+    ("DELETE", "/households/members/{member_id}"): SESSION,
+    ("POST", "/memory/grants"): SESSION,
+    ("DELETE", "/memory/grants/{grant_id}"): SESSION,
     # Chat and agents write sessions and may call models; no granular scope yet.
     ("POST", "/chat"): "legacy:write",
     ("POST", "/chat/image"): "legacy:write",

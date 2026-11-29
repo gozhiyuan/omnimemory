@@ -14,7 +14,7 @@ from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 
-from ..access import readable
+from ..access import owned
 from ..auth import get_current_user_id
 from ..cache import get_cache_json, set_cache_json
 from ..config import get_settings
@@ -129,12 +129,12 @@ async def get_dashboard_stats(
     range_start_dt = datetime.combine(range_start, time.min, tzinfo=timezone.utc) + offset_delta
     range_end_dt = datetime.combine(range_end, time.min, tzinfo=timezone.utc) + offset_delta + timedelta(days=1)
     total_items_stmt = select(func.count(SourceItem.id)).where(
-        readable(SourceItem, user_id),
+        owned(SourceItem, user_id),
         SourceItem.processing_status == "completed",
     )
     processed_items_stmt = total_items_stmt
     failed_items_stmt = select(func.count(SourceItem.id)).where(
-        readable(SourceItem, user_id),
+        owned(SourceItem, user_id),
         SourceItem.processing_status == "failed",
     )
     connections_stmt = select(func.count(DataConnection.id)).where(
@@ -150,7 +150,7 @@ async def get_dashboard_stats(
         )
         .join(SourceItem, SourceItem.id == ProcessedContent.item_id)
         .where(
-            readable(SourceItem, user_id),
+            owned(SourceItem, user_id),
             ProcessedContent.content_role == "metadata",
         )
     )
@@ -158,7 +158,7 @@ async def get_dashboard_stats(
     recent_items_stmt = (
         select(SourceItem)
         .where(
-            readable(SourceItem, user_id),
+            owned(SourceItem, user_id),
             SourceItem.processing_status == "completed",
         )
         .order_by(SourceItem.event_time_utc.desc().nulls_last(), SourceItem.created_at.desc())
@@ -168,7 +168,7 @@ async def get_dashboard_stats(
     activity_stmt = (
         select(func.date(SourceItem.created_at - offset_delta).label("day"), func.count(SourceItem.id))
         .where(
-            readable(SourceItem, user_id),
+            owned(SourceItem, user_id),
             SourceItem.processing_status == "completed",
             SourceItem.created_at >= range_start_dt,
             SourceItem.created_at < range_end_dt,
@@ -239,7 +239,7 @@ async def get_dashboard_stats(
         }
 
         context_stmt = select(ProcessedContext).where(
-            readable(ProcessedContext, user_id),
+            owned(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(False),
             ProcessedContext.source_item_ids.overlap(recent_ids),
         )

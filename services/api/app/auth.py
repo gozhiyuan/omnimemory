@@ -142,6 +142,49 @@ _TEMPLATE_PATTERNS = [
 ]
 
 
+def iter_api_routes(routes, prefix: str = ""):
+    """Yield (full template, APIRoute) on any FastAPI version.
+
+    Older FastAPI flattens included routers into ``app.routes`` with full
+    paths; newer versions keep nested included-router nodes whose own route
+    paths lack the prefix.
+    """
+    from fastapi.routing import APIRoute
+
+    for route in getattr(routes, "routes", routes):
+        if isinstance(route, APIRoute):
+            yield prefix + route.path, route
+            continue
+        nested = getattr(route, "original_router", None)
+        if nested is not None:
+            context = getattr(route, "include_context", None)
+            yield from iter_api_routes(nested.routes, prefix + (getattr(context, "prefix", "") or ""))
+
+
+_TEMPLATE_CACHE: dict[int, list[tuple[frozenset[str], str, re.Pattern[str]]]] = {}
+
+
+def route_template(request: Request) -> str | None:
+    """The full route template for this request, never a prefix-less fragment."""
+    path = request.url.path.rstrip("/") or "/"
+    route = request.scope.get("route")
+    candidate = getattr(route, "path", None)
+    if candidate and _template_pattern(candidate.rstrip("/") or "/").match(path):
+        return candidate
+    app = request.scope.get("app")
+    if app is None:
+        return None
+    entries = _TEMPLATE_CACHE.get(id(app))
+    if entries is None:
+        entries = [(frozenset(r.methods or ()), t, _template_pattern(t.rstrip("/") or "/"))
+                   for t, r in iter_api_routes(app.routes)]
+        _TEMPLATE_CACHE[id(app)] = entries
+    for methods, template, pattern in entries:
+        if request.method in methods and pattern.match(path):
+            return template
+    return None
+
+
 def _mutation_capability(method: str, template: str | None, path: str) -> str:
     if template is not None and (method, template) in ROUTE_CAPABILITIES:
         return ROUTE_CAPABILITIES[(method, template)]
@@ -165,8 +208,7 @@ def enforce_request_scope(request: Request, user: AuthUser) -> None:
             return
         require_scope(user, "memory:read")
         return
-    template = getattr(request.scope.get("route"), "path", None)
-    capability = _mutation_capability(request.method, template, path)
+    capability = _mutation_capability(request.method, route_template(request), path)
     if capability == SESSION:
         require_session_user(user)
         return

@@ -59,6 +59,9 @@ def test_google_token_is_never_sent_elsewhere(url):
     ("key=omni_sk_abcDEF123456789_-xyz", "omni_sk_abcDEF123456789_-xyz"),
     ("https://s/k?X-Amz-Signature=deadbeef1234&X-Amz-Credential=AKIA%2F2026", "deadbeef1234"),
     ("postgresql+asyncpg://lifelog:hunter2@db:5432/x", "hunter2"),
+    # Redis URLs carry a password with an empty username (seen in the home runtime's startup log).
+    ("Celery configured with broker redis://:Vip4fX3wXGCmq@redis:6379/0", "Vip4fX3wXGCmq"),
+    ("rediss://:s3cr3t-pw@cache.example:6380/1", "s3cr3t-pw"),
     ("callback?code=4/0AbCdEf&state=s", "4/0AbCdEf"),
     ('{"refresh_token": "1//refreshvalue"}', "1//refreshvalue"),
     ("X-Device-Token: dev_tok_123", "dev_tok_123"),

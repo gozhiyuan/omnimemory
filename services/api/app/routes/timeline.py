@@ -1346,8 +1346,11 @@ async def get_timeline_item_detail(
     user_id: UUID = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session),
 ) -> TimelineItemDetail:
-    item = await session.get(SourceItem, item_id)
-    if not item or item.user_id != user_id:
+    # Readable, not owned: household members open items shared with them.
+    item = (await session.execute(
+        select(SourceItem).where(SourceItem.id == item_id, readable(SourceItem, user_id))
+    )).scalar_one_or_none()
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
     settings = get_settings()

@@ -8,8 +8,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..auth import get_current_user_id
 from ..chat import build_query_plan_with_parsed, plan_retrieval
 from ..chat.query_understanding import plan_to_dict
@@ -236,8 +238,10 @@ async def get_memory_context(
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid context ID")
 
-    context = await session.get(ProcessedContext, context_uuid)
-    if not context or context.user_id != user_id:
+    context = (await session.execute(
+        select(ProcessedContext).where(ProcessedContext.id == context_uuid, readable(ProcessedContext, user_id))
+    )).scalar_one_or_none()
+    if not context:
         raise HTTPException(status_code=404, detail="Context not found")
 
     event_time = context.event_time_utc or context.created_at

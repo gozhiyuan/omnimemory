@@ -2,7 +2,7 @@
 
 `compose.home.yml` runs a production web build, API, worker and scheduler behind one loopback HTTP entry point. Postgres, Valkey, Qdrant and RustFS have no published host ports. Tailscale Serve can terminate HTTPS in front of the gateway after the operator has reviewed their tailnet access policy.
 
-This is the home deployment foundation for v0.2.0. It is separate from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel, migrate an existing media disk, or provide a verified backup/restore implementation.
+This is the home deployment for v0.2.0. It is separate from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel or migrate an existing media disk. Backups, verification and restore are covered in [backup-restore.md](backup-restore.md) and by `omni home backup|verify|restore`.
 
 ## Configure a new test instance
 
@@ -80,7 +80,7 @@ docker compose --env-file .env.home --project-name omnimemory-home-test -f compo
 
 `stop` preserves data. Do not run `down --volumes` for a real memory library. Keep the Mac awake and connected; its screen can turn off. FileVault unlock, Docker Desktop startup and host connectivity still determine whether the service returns after a reboot or power failure.
 
-The preflight checks run at intentional startup, not continuously inside the running object server. They do not guarantee safe hot-unplug behavior. Stop writes before disconnecting an external disk, and verify its marker/mount before restarting. Docker auto-restart does not re-run the host helper. A persistent runtime disk guard, disk-full behavior during requests, durable DB outbox/job recovery, coherent backups, tombstone-aware restores and disk migration remain separate release tasks. Redis AOF and a restart policy alone do not prove that processing jobs survive every failure.
+The preflight checks run at intentional startup, not continuously inside the running object server. They do not guarantee safe hot-unplug behavior. Stop writes before disconnecting an external disk, and verify its marker/mount before restarting. Docker auto-restart does not re-run the host helper. A persistent runtime disk guard, disk-full behavior during requests and disk migration are not implemented. Processing jobs are recorded in Postgres before they are queued: a job whose worker dies is retried after 30 minutes without a heartbeat, and a broker restart loses no jobs. Backups are coherent (taken with writers stopped) and restores reapply later deletions.
 
 Keep a recoverable backup before applying schema changes or importing existing data. This standalone profile does not adopt, copy, reset or relabel the existing development volumes. Restoring a database and object library must be verified together; NAS redundancy is not a backup.
 

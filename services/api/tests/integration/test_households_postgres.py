@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from app import access
+from app.routes import timeline as timeline_routes
 from app.auth import AuthUser, get_current_user
 from app.db.household_models import ResourceGrant
 from app.db.models import Base, DerivedArtifact, ProcessedContext, SourceItem, User
@@ -129,6 +130,34 @@ async def test_shared_photo_is_visible_to_members_only_until_revoked(api, databa
     async with database() as session:
         with pytest.raises(HTTPException):
             await require_owned_download(session, bob, f"users/{alice}/previews/a.jpg")
+
+
+async def test_shared_photo_detail_pages_open_for_members_until_revoked(api, database, people, monkeypatch):
+    """The pages a phone opens, not just the policy: found when a member could download but not open a share."""
+    monkeypatch.setattr(timeline_routes, "get_storage_provider", lambda: type("Signer", (), {
+        "get_presigned_download": staticmethod(lambda key, ttl: {"url": f"https://signed.test/{key}"})})())
+    alice, bob, carol = people
+    await _household_of(api, alice, bob)
+    item, single, episode = await _media(database, alice)
+    for viewer in (bob, carol):
+        assert (await api(viewer).get(f"/timeline/items/{item}")).status_code == 404
+        assert (await api(viewer).get(f"/memory/context/{single}")).status_code == 404
+
+    grant = await api(alice).post("/memory/grants", json={"resource_type": "source_item", "resource_id": str(item)})
+    assert grant.status_code == 200, grant.text
+    detail = await api(bob).get(f"/timeline/items/{item}")
+    assert detail.status_code == 200, detail.text
+    assert [c["title"] for c in detail.json().get("contexts", [])] == ["Beach"]  # the episode stays private
+    assert (await api(bob).get(f"/memory/context/{single}")).status_code == 200
+    assert (await api(bob).get(f"/memory/context/{episode}")).status_code == 404
+    assert (await api(carol).get(f"/timeline/items/{item}")).status_code == 404
+    # Shared means readable, never deletable by the member.
+    assert (await api(bob).delete(f"/timeline/items/{item}")).status_code == 404
+
+    await api(alice).delete(f"/memory/grants/{grant.json()['grant_id']}")
+    assert (await api(bob).get(f"/timeline/items/{item}")).status_code == 404
+    assert (await api(bob).get(f"/memory/context/{single}")).status_code == 404
+    assert (await api(alice).get(f"/timeline/items/{item}")).status_code == 200
 
 
 async def test_leaving_the_household_ends_visibility_in_both_directions(api, database, people):

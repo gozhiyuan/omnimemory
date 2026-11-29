@@ -36,3 +36,6 @@ pg_data/
 # Generated Playwright output
 apps/web/test-results/
 apps/web/playwright-report/
+
+# Local settings (copy from omnimemory.example.yaml)
+omnimemory.yaml

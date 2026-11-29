@@ -8,6 +8,7 @@ This is the home deployment foundation for v0.2.0. It is separate from the exist
 
 1. Install Docker Desktop with Compose v2 on the Mac. Keep the existing production instance separate while testing this profile. Configure Docker Desktop file sharing for the selected media directory.
 2. Copy `.env.home.example` to `.env.home` and restrict its permissions (`chmod 600 .env.home`). The real file contains server credentials and must remain untracked. Use long independently generated random values. `REDIS_PASSWORD` must use URL-safe letters, digits, `_` or `-` because it enters a Redis URL.
+   Then copy `omnimemory.example.yaml` to `omnimemory.yaml` (the path in `OMNI_CONFIG_FILE`). That file holds models, feature switches and limits; it is mounted read-only into the API, worker, scheduler and backup containers. Credentials are refused there, and `.env.home` may only contain keys that `compose.home.yml` reads, so preflight fails if an application setting such as `MCP_ENABLED` is left in `.env.home`. Restart the services after editing `omnimemory.yaml`.
 3. Choose an **existing** media directory. For an external SSD, set `OMNI_MEDIA_MOUNTPOINT` to its actual mount root, such as `/Volumes/MemorySSD`, and `OMNI_MEDIA_DIRECTORY` to an existing child directory. Leave the mountpoint empty only when intentionally using a directory on the internal disk. The startup helper never creates or formats a directory or disk.
 4. Generate a UUID for `OMNI_MEDIA_ID`, for example with `python3 -c 'import uuid; print(uuid.uuid4())'`. Initialize the identity marker only after checking the selected directory:
 
@@ -103,10 +104,10 @@ References: [Docker Compose service configuration](https://docs.docker.com/refer
 
 ## Optional text and MCP capabilities
 
-After the text-memory PR is integrated, set `TEXT_CAPTURE_ENABLED=true` to enable
-private text saves. `MCP_ENABLED=true` additionally exposes the authenticated
-endpoint at `<OMNI_PUBLIC_BASE_URL>/api/mcp/`. To permit selected text capture
-through MCP, also set `MCP_TEXT_CAPTURE_ENABLED=true` and grant the connecting
+In `omnimemory.yaml`, set `text.capture_enabled: true` to enable private text
+saves. `mcp.enabled: true` additionally exposes the authenticated endpoint at
+`<OMNI_PUBLIC_BASE_URL>/api/mcp/`. To permit selected text capture through MCP,
+also set `mcp.text_capture_enabled: true` and grant the connecting
 credential `memory:write`. Read access separately requires `memory:read`. All
 three features default to disabled; enabling a tool does not change scopes.
 

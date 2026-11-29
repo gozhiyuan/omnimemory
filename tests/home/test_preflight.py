@@ -132,5 +132,34 @@ class PreflightTests(unittest.TestCase):
                 run.assert_not_called()
 
 
+class ConfigFileTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.file = self.directory / "omnimemory.yaml"
+
+    def test_the_settings_file_must_exist(self):
+        with self.assertRaisesRegex(module.PreflightError, "omnimemory.example.yaml"):
+            module.validate_config_file({"OMNI_CONFIG_FILE": str(self.file)})
+        self.file.write_text("vlm:\n  provider: gemini\n")
+        self.assertEqual(module.validate_config_file({"OMNI_CONFIG_FILE": str(self.file)}), self.file)
+
+    def test_a_relative_path_is_resolved_from_the_repository(self):
+        self.assertEqual(module.validate_config_file({"OMNI_CONFIG_FILE": "./omnimemory.example.yaml"}),
+                         ROOT / "omnimemory.example.yaml")
+
+    def test_settings_the_home_runtime_ignores_are_refused(self):
+        self.file.write_text("{}\n")
+        config = {"OMNI_CONFIG_FILE": str(self.file), "MCP_ENABLED": "true", "GEMINI_MODEL": "x"}
+        with self.assertRaisesRegex(module.PreflightError, "GEMINI_MODEL, MCP_ENABLED.*omnimemory.yaml"):
+            module.validate_config_file(config)
+
+    def test_the_template_only_uses_keys_the_home_runtime_reads(self):
+        config = module.read_env(ROOT / ".env.home.example")
+        config["OMNI_CONFIG_FILE"] = str(ROOT / "omnimemory.example.yaml")
+        module.validate_config_file(config)
+
+
 if __name__ == "__main__":
     unittest.main()

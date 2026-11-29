@@ -12,6 +12,8 @@ os.environ.setdefault("AUTH_ENABLED", "false")
 os.environ.setdefault("ALLOW_INSECURE_DEV_AUTH", "true")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("QDRANT_URL", "http://localhost:6333")
+# A developer's omnimemory.yaml must not change test behaviour.
+os.environ.setdefault("OMNIMEMORY_CONFIG", "")
 
 from app.main import app
 

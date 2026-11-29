@@ -5,7 +5,9 @@ import json
 from typing import Literal, Optional
 
 from pydantic import AnyUrl, Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+from .config_file import YamlConfigSource
 
 
 class Settings(BaseSettings):
@@ -256,6 +258,18 @@ class Settings(BaseSettings):
         description="TTL cache for prompts when hot reload disabled",
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # Environment and .env win over omnimemory.yaml, which wins over defaults.
+        return (init_settings, env_settings, dotenv_settings, YamlConfigSource(settings_cls), file_secret_settings)
+
     @model_validator(mode="before")
     @classmethod
     def _coerce_empty_strings(cls, values):
@@ -267,6 +281,9 @@ class Settings(BaseSettings):
             "s3_secret_access_key",
             "ocr_google_api_key",
             "gemini_api_key",
+            "openai_api_key",
+            "google_photos_client_id",
+            "google_photos_client_secret",
             "ocr_language_hints_raw",
             "maps_google_api_key",
             "oidc_issuer_url",

@@ -99,7 +99,9 @@ Upload → /storage/upload-url (presigned) → Object Storage → /upload/ingest
 
 ## Environment Configuration
 
-- `.env` - All backend config (copy from `.env.example`). Used by Docker Compose and API/Celery.
+- `.env` - Credentials, hosts, URLs and paths (copy from `.env.example`). Used by Docker Compose and API/Celery.
+- `omnimemory.yaml` - Models, feature switches and limits (copy from `omnimemory.example.yaml`). Credentials are refused here; env vars override it. `services/api/tests/test_config_templates.py` fails when a setting is missing from the templates.
+- `.env.home` + `omnimemory.yaml` - Mac mini home runtime (copy from `.env.home.example`).
 - `apps/web/.env.local` - Frontend only (copy from `.env.local.example`). Required for Vite `VITE_` prefix.
 
 Key settings:

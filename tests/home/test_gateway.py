@@ -28,7 +28,17 @@ def rewrite(location: str) -> str:
     return pattern.sub(replacement, location) if pattern.fullmatch(location) else location
 
 
+def api_block() -> str:
+    template = (ROOT / "orchestration/home/nginx.conf.template").read_text()
+    return template.split("location /api/ {", 1)[1].split("}", 1)[0]
+
+
 class GatewayRedirectTests(unittest.TestCase):
+    def test_nginx_keeps_the_rewritten_redirect_relative(self):
+        # Otherwise nginx rebuilds it as http://<host>:<container port>/..., dropping the
+        # browser's real port or HTTPS origin (seen live as http://localhost/api/timeline/).
+        self.assertRegex(api_block(), r"absolute_redirect\s+off;")
+
     def test_api_slash_redirects_keep_the_api_prefix(self):
         self.assertEqual(rewrite("http://localhost:8080/timeline/?start_date=2026-11-28&limit=1"),
                          "/api/timeline/?start_date=2026-11-28&limit=1")

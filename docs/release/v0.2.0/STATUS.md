@@ -70,3 +70,37 @@ P2 remains separate: Cloudflare access, Takeout labels, local/multimodal embeddi
 3. Follow the dependency order, update shared contracts explicitly, and continue the remaining release tasks.
 4. Use synthetic fixtures and isolated databases. Record actual models, services, devices, client support, and unresolved gaps separately.
 5. Update the evidence log and PR descriptions after relevant changes. Do not infer household readiness from unit tests or gateway builds.
+
+
+## Second batch (2026-11-28)
+
+Integrated on `v0.2/integration` (develop plus #19 to #23); #24 to #37 are
+based on it. Each PR records its own tests; real-device rows are tracked in
+[VALIDATION.md](VALIDATION.md).
+
+| PR | Tasks |
+|---|---|
+| #19 | Review fixes: legacy-account upgrade guard, auth messaging, deletion gating, pinned images |
+| #20 | Single access policy, declared route capabilities, mandatory vector owner |
+| #21 | Unified media/text change log |
+| #22 | IAM-01 households and revocable grants |
+| #23 | JOB-01 durable job outbox |
+| #24 | ING-01/02 resumable uploads, idempotent ingest |
+| #25 | OPS-01, CLI-01, STO-01 backups, restore, home commands |
+| #26 | COR-01, LIFE-01 corrections and non-resurrection |
+| #27 | EXP-01 export |
+| #28 | SEC-05/06/08/09 hardening and audit |
+| #29 | MIG-01 legacy claim |
+| #30 | ING-04 durable OAuth state with PKCE, per-user sync |
+| #31 | RET-02 shared search, recheck, CJK |
+| #32 | RET-01 embedding profiles, OpenAI embeddings |
+| #33 | AI-01/02, ING-03/05 budgets and formats |
+| #34 | API-01, QUAL-01 evidence bundles |
+| #35 | MEM-02 people aliases |
+| #36 | WEB-01 Family and Processing pages |
+| #37 | REL-01 inventory; APP-01 to 04, DOC-01, NET-01, QA-01, PROD-01 documentation |
+
+Still open: MEM-01 event-to-media evidence links beyond `source_item_ids`,
+MEM-03 assertions for media, VOICE-01 narration linking, remaining web pages
+(budget, corrections, people, resumable-upload client), OAuth for hosted MCP
+clients, and every hardware/account row in VALIDATION.md.

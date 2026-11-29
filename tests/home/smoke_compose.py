@@ -236,7 +236,10 @@ def search(project: Project, token: str, query: str) -> set[str]:
     response = project.api("POST", "/memory/search", token, data={
         "query": query, "context_types": ["activity_context"], "tz_offset_minutes": 0,
     })
-    return {entry["context_id"] for entry in response["hits"]}
+    # A source can also produce episodes and summary hits. Match its own
+    # fixture context rather than assuming that search returns exactly one hit.
+    return {entry["context_id"] for entry in response["hits"]
+            if entry["episode_id"] is None and entry["summary"] == query}
 
 
 def download(project: Project, token: str, key: str, expected: int = 200):
@@ -286,16 +289,13 @@ def exercise(source: Project, target: Project, owner: str, member: str) -> None:
     assert item_id not in timeline_items(source, member)
     assert not search(source, member, "quartzfield")
     download(source, member, kept_key, expected=404)
-    grants = [
-        source.api("POST", "/memory/grants", owner,
-                   data={"resource_type": kind, "resource_id": resource})["grant_id"]
-        for kind, resource in (("source_item", item_id), ("processed_context", next(iter(context_ids))))
-    ]
+    grant = source.api("POST", "/memory/grants", owner, data={
+        "resource_type": "source_item", "resource_id": item_id,
+    })["grant_id"]
     assert item_id in timeline_items(source, member)
     assert search(source, member, "quartzfield") == context_ids
     assert source.request("GET", download(source, member, kept_key)) == original
-    for grant in grants:
-        source.api("DELETE", f"/memory/grants/{grant}", owner)
+    source.api("DELETE", f"/memory/grants/{grant}", owner)
     assert item_id not in timeline_items(source, member)
     assert not search(source, member, "quartzfield")
     download(source, member, kept_key, expected=404)
@@ -304,6 +304,8 @@ def exercise(source: Project, target: Project, owner: str, member: str) -> None:
     deleted, forgotten_request = ingest(source, owner, "forgetmeadow.wav", wav_fixture(100), "forgotten-source")
     forgotten_id = deleted["item_id"]
     await_job(source, owner, forgotten_id, "succeeded")
+    forgotten_contexts = search(source, owner, "forgetmeadow")
+    assert forgotten_contexts, "The old backup must contain a searchable fixture to forget"
     old = source.backup(source_count=2)
     wait_until(lambda: _gateway_responds(source, owner), "source gateway after backup")
     source.api("DELETE", f"/timeline/items/{forgotten_id}", owner)

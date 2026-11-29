@@ -1,15 +1,17 @@
 """Household membership and revocable sharing grants on disposable PostgreSQL."""
 
 import os
+from unittest.mock import AsyncMock
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
 import pytest
 from app import access
+from app.routes import timeline as timeline_routes
 from app.auth import AuthUser, get_current_user
 from app.db.household_models import ResourceGrant
-from app.db.models import Base, DerivedArtifact, ProcessedContext, SourceItem, User
+from app.db.models import Base, DataConnection, DerivedArtifact, ProcessedContext, SourceItem, User
 from app.db.session import get_session
 from app.db.text_memory_models import TextMemory
 from app.main import app
@@ -129,6 +131,92 @@ async def test_shared_photo_is_visible_to_members_only_until_revoked(api, databa
     async with database() as session:
         with pytest.raises(HTTPException):
             await require_owned_download(session, bob, f"users/{alice}/previews/a.jpg")
+
+
+async def test_shared_photo_detail_pages_open_for_members_until_revoked(api, database, people, monkeypatch):
+    """The pages a phone opens, not just the policy: found when a member could download but not open a share."""
+    monkeypatch.setattr(timeline_routes, "get_storage_provider", lambda: type("Signer", (), {
+        "get_presigned_download": staticmethod(lambda key, ttl: {"url": f"https://signed.test/{key}"})})())
+    alice, bob, carol = people
+    await _household_of(api, alice, bob)
+    item, single, episode = await _media(database, alice)
+    for viewer in (bob, carol):
+        assert (await api(viewer).get(f"/timeline/items/{item}")).status_code == 404
+        assert (await api(viewer).get(f"/memory/context/{single}")).status_code == 404
+
+    grant = await api(alice).post("/memory/grants", json={"resource_type": "source_item", "resource_id": str(item)})
+    assert grant.status_code == 200, grant.text
+    detail = await api(bob).get(f"/timeline/items/{item}")
+    assert detail.status_code == 200, detail.text
+    assert [c["title"] for c in detail.json().get("contexts", [])] == ["Beach"]  # the episode stays private
+    assert (await api(bob).get(f"/memory/context/{single}")).status_code == 200
+    assert (await api(bob).get(f"/memory/context/{episode}")).status_code == 404
+    assert (await api(carol).get(f"/timeline/items/{item}")).status_code == 404
+    # Shared means readable, never deletable by the member.
+    assert (await api(bob).delete(f"/timeline/items/{item}")).status_code == 404
+
+    await api(alice).delete(f"/memory/grants/{grant.json()['grant_id']}")
+    assert (await api(bob).get(f"/timeline/items/{item}")).status_code == 404
+    assert (await api(bob).get(f"/memory/context/{single}")).status_code == 404
+    assert (await api(alice).get(f"/timeline/items/{item}")).status_code == 200
+
+
+async def test_shared_legacy_google_media_does_not_expose_the_owners_url_or_token(
+    api, database, people, monkeypatch,
+):
+    alice, bob, _ = people
+    await _household_of(api, alice, bob)
+    connection_id, item_id = uuid4(), uuid4()
+    remote_url = "https://photos.example.test/legacy-item?secret=fixture"
+    token = AsyncMock(return_value="fixture-provider-token")
+    monkeypatch.setattr(timeline_routes, "get_valid_access_token", token)
+    monkeypatch.setattr(timeline_routes, "get_storage_provider", lambda: object())
+    async with database() as session:
+        session.add(DataConnection(id=connection_id, user_id=alice, provider="google_photos"))
+        await session.flush()
+        session.add(SourceItem(
+            id=item_id, user_id=alice, connection_id=connection_id, provider="google_photos",
+            storage_key=remote_url, item_type="photo", content_type="image/jpeg",
+            processing_status="completed",
+        ))
+        await session.commit()
+
+    shared = await api(alice).post("/memory/grants", json={
+        "resource_type": "source_item", "resource_id": str(item_id),
+    })
+    assert shared.status_code == 200
+    for path in (f"/timeline/items/{item_id}", "/timeline/", "/timeline/items"):
+        response = await api(bob).get(path)
+        assert response.status_code == 200, response.text
+        assert str(item_id) in response.text
+        assert remote_url not in response.text and "fixture-provider-token" not in response.text
+    token.assert_not_awaited()
+
+    owned = await api(alice).get(f"/timeline/items/{item_id}")
+    assert owned.json()["download_url"] == f"{remote_url}&access_token=fixture-provider-token"
+    token.assert_awaited_once()
+
+
+async def test_sharing_episode_context_does_not_grant_private_originals(api, database, people, monkeypatch):
+    alice, bob, _ = people
+    await _household_of(api, alice, bob)
+    item, _, episode = await _media(database, alice)
+    monkeypatch.setattr(timeline_routes, "get_storage_provider", lambda: object())
+    async with database() as session:
+        context = await session.get(ProcessedContext, episode)
+        context.processor_versions = {"episode_id": str(episode)}
+        await session.commit()
+
+    shared = await api(alice).post("/memory/grants", json={
+        "resource_type": "processed_context", "resource_id": str(episode),
+    })
+    assert shared.status_code == 200
+    detail = await api(bob).get(f"/timeline/episodes/{episode}")
+    assert detail.status_code == 200 and detail.json()["items"] == []
+    assert detail.json()["source_item_ids"] == []
+    context = await api(bob).get(f"/memory/context/{episode}")
+    assert context.status_code == 200 and context.json()["source_item_ids"] == []
+    assert (await api(bob).get(f"/timeline/items/{item}")).status_code == 404
 
 
 async def test_leaving_the_household_ends_visibility_in_both_directions(api, database, people):

@@ -1,0 +1,175 @@
+# OmniMemory settings (everything except credentials and machine-specific URLs).
+#
+#   cp omnimemory.example.yaml omnimemory.yaml
+#
+# Every value below is the built-in default. Delete anything you don't need to
+# change: a missing setting uses its default, so a short file is fine.
+#
+# Where settings come from, highest priority first:
+#   1. environment variables      (a warning is logged when one overrides this file)
+#   2. .env / .env.home           (credentials, hosts, URLs, disk paths)
+#   3. this file                  (found via OMNIMEMORY_CONFIG, else ./omnimemory.yaml
+#                                  in the working directory or up to three parents)
+#   4. built-in defaults
+#
+# Credentials (API keys, passwords, secrets) are refused here: keep them in .env.
+# Unknown keys are an error, so a typo fails at startup instead of doing nothing.
+# Sections join to setting names with "_": vlm.provider is VLM_PROVIDER.
+
+# --- Features -------------------------------------------------------------
+
+text:
+  capture_enabled: false       # allow saving selected text memories
+  capture_max_chars: 20000
+mcp:
+  enabled: false               # serve MCP at /mcp (authentication stays required)
+  text_capture_enabled: false  # also expose ingest_memory; needs text.capture_enabled
+agent:
+  enabled: true
+  prompt_model: gemini-2.5-pro
+  prompt_temperature: 0.4
+  image_provider: none         # gemini | none
+  image_model: gemini-2.5-flash-image
+  image_timeout_seconds: 60
+openclaw:
+  enabled: false
+  sync_memory: true
+
+# --- AI models ------------------------------------------------------------
+
+ai:
+  monthly_budget_usd: null     # default per-person budget; null = unlimited
+gemini:
+  model: gemini-2.5-flash-lite # the photo-understanding (VLM) model
+vlm:
+  provider: gemini             # gemini | none
+  temperature: 0.2
+  max_output_tokens: 2048
+  timeout_seconds: 30
+video:
+  understanding_provider: gemini   # gemini | none
+  understanding_model: gemini-2.5-flash-lite
+  understanding_temperature: 0.2
+  understanding_timeout_seconds: 60
+  understanding_max_bytes: 19000000
+  understanding_max_duration_sec: 1200
+  max_duration_sec: 300
+  chunk_duration_sec: 60
+  keyframe_mode: scene             # scene | interval
+  scene_threshold: 0.3
+  keyframe_interval_sec: 5
+  max_keyframes: 60
+  vlm_max_frames: 24
+  keyframes_always: true
+  vlm_concurrency: 2
+  preview_enabled: false
+  preview_duration_sec: 8
+  preview_max_width: 640
+  preview_fps: 12
+  preview_bitrate_kbps: 600
+audio:
+  understanding_provider: gemini   # gemini | none
+  understanding_model: gemini-2.5-flash-lite
+  understanding_temperature: 0.2
+  understanding_timeout_seconds: 60
+  understanding_max_bytes: 19000000
+  vad_enabled: true
+  vad_silence_db: -35.0
+  vad_min_silence_sec: 0.4
+  vad_padding_sec: 0.15
+  vad_min_segment_sec: 0.8
+  max_duration_sec: 3600
+  chunk_duration_sec: 300
+  sample_rate_hz: 16000
+  channels: 1
+transcription:
+  max_output_tokens: 4096
+  storage_max_bytes: 500000
+ocr:
+  provider: google_cloud_vision    # google_cloud_vision | none (key: OCR_GOOGLE_API_KEY)
+  language_hints: []               # e.g. [en, zh]
+  timeout_seconds: 15
+maps:
+  geocoding_provider: google_maps  # google_maps | none (key: MAPS_GOOGLE_API_KEY)
+  timeout_seconds: 15
+chat:
+  provider: gemini                 # gemini | none
+  model: gemini-2.5-flash
+  temperature: 0.7
+  max_output_tokens: 512
+  timeout_seconds: 30
+  context_limit: 12
+  history_limit: 6
+  entity_extraction_enabled: true
+  verification_enabled: false
+  prompt_budget_tokens: 6000
+  prompt_compact_ratio: 0.7
+  history_compact_target_tokens: 320
+  history_compact_min_messages: 6
+
+# --- Embeddings and search -------------------------------------------------
+# Changing the embedding model means building a new index: see
+# scripts/embedding_index.py. The old index keeps serving until cutover.
+
+embedding:
+  provider: gemini             # gemini | openai | none (none = offline test vectors)
+  model: gemini-embedding-001
+  dimension: 3072
+  batch_size: 16
+  timeout_seconds: 30
+openai:
+  base_url: "https://api.openai.com/v1"
+rag:
+  hybrid_enabled: true
+  fts_limit: 40
+  rrf_k: 60
+  entity_match_boost: 0.12
+  activity_context_boost: 0.15
+  recap_daily_boost: 0.25
+  recap_weekly_boost: 0.2
+  daily_penalty: 0.1
+
+# --- Processing -------------------------------------------------------------
+
+media:
+  max_bytes: 1000000000
+  chunk_target_bytes: 10000000
+  chunk_max_chunks: 240
+ingest:
+  batch_limit: 200
+pipeline:
+  log_details: false           # logs media details; keep off on shared machines
+  reprocess_duplicates: false
+dedupe:
+  near_window_minutes: 10
+  near_hamming_threshold: 5
+semantic:
+  merge_enabled: true
+  merge_min_jaccard: 0.6
+episode:
+  merge_enabled: true
+  merge_max_gap_minutes: 90
+  merge_similarity_threshold: 0.78
+device:
+  pairing_code_ttl_minutes: 10
+  episode_merge_window_minutes: 5
+memory:
+  graph_enabled: true
+
+# --- Web, auth and integrations ---------------------------------------------
+
+presigned:
+  url_ttl_seconds: 900
+dashboard:
+  cache_ttl_seconds: 60
+oidc:
+  algorithms: ["RS256"]
+  leeway_seconds: 60
+google:
+  photos_scopes:
+    - "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
+    - "https://www.googleapis.com/auth/photoslibrary.readonly"
+prompt:
+  max_size_bytes: 32768
+  hot_reload: false            # reload prompt files on change; keep off in production
+  cache_ttl_seconds: 300

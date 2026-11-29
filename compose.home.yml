@@ -35,18 +35,31 @@ x-api-environment: &api-environment
   GOOGLE_PHOTOS_CLIENT_ID: ${GOOGLE_PHOTOS_CLIENT_ID:-}
   GOOGLE_PHOTOS_CLIENT_SECRET: ${GOOGLE_PHOTOS_CLIENT_SECRET:-}
   GOOGLE_PHOTOS_REDIRECT_URI: ${OMNI_PUBLIC_BASE_URL}/api/integrations/google/photos/callback
-  TEXT_CAPTURE_ENABLED: ${TEXT_CAPTURE_ENABLED:-false}
-  MCP_ENABLED: ${MCP_ENABLED:-false}
-  MCP_TEXT_CAPTURE_ENABLED: ${MCP_TEXT_CAPTURE_ENABLED:-false}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OCR_GOOGLE_API_KEY: ${OCR_GOOGLE_API_KEY:-}
+  MAPS_GOOGLE_API_KEY: ${MAPS_GOOGLE_API_KEY:-}
+  # Models, feature switches and limits come from this file (omnimemory.yaml).
+  OMNIMEMORY_CONFIG: /app/config/omnimemory.yaml
+  # Pinned for the home runtime: these override omnimemory.yaml.
   AGENT_ENABLED: "false"
   OPENCLAW_ENABLED: "false"
   PIPELINE_LOG_DETAILS: "false"
+
+x-config-volume: &config-volume
+  type: bind
+  source: ${OMNI_CONFIG_FILE:?Set OMNI_CONFIG_FILE in .env.home}
+  target: /app/config/omnimemory.yaml
+  read_only: true
+  bind:
+    create_host_path: false
 
 x-api-service: &api-service
   image: omnimemory-home-api:local
   build:
     context: ./services/api
   environment: *api-environment
+  volumes:
+    - *config-volume
   networks: [home]
   init: true
 
@@ -159,6 +172,7 @@ services:
     <<: *api-service
     command: [uv, run, celery, -A, app.celery_app.celery_app, beat, --loglevel=warning, --schedule=/var/lib/celery/celerybeat-schedule]
     volumes:
+      - *config-volume
       - beat-data:/var/lib/celery
     depends_on:
       api:
@@ -172,6 +186,7 @@ services:
     entrypoint: [/app/.venv/bin/python, -m, app.scripts.backup]
     command: [--help]
     volumes:
+      - *config-volume
       - type: bind
         source: ${OMNI_BACKUP_DIRECTORY:-/nonexistent-backup-directory}
         target: /backups

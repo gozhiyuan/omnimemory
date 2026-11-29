@@ -26,6 +26,14 @@ server {
 
     location /api/ {
         proxy_pass http://api:8000/;
+        # The API does not know it lives under /api, so its redirects (such as
+        # /timeline -> /timeline/) would land on the web app. Restore the prefix
+        # and make them relative so HTTPS pages stay on HTTPS. Redirects to the
+        # web app root (the Google Photos callback) are left alone.
+        proxy_redirect "~^(?:https?://[^/]+)?(/[^/?#][^?#]*(?:\?.*)?)$" /api$1;
+        # Keep it relative: an absolute one would use this container's port 80
+        # instead of the browser's origin (a Tailscale HTTPS name or a host port).
+        absolute_redirect off;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;

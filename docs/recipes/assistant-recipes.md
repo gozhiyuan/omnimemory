@@ -39,7 +39,7 @@ source, and do not save health details into OmniMemory unless the user asks.
 ## 4. "Remember this" from a chat (APP-04)
 
 1. Save only what the user selected, with `ingest_memory` (needs
-   `MCP_TEXT_CAPTURE_ENABLED`, `TEXT_CAPTURE_ENABLED`, and a key with
+   `mcp.text_capture_enabled` and `text.capture_enabled` in `omnimemory.yaml`, and a key with
    `memory:write`).
 2. Set `content_form` honestly: the user's words are `user_quote`; your
    summary is `assistant_generated` with `author_kind: assistant` and

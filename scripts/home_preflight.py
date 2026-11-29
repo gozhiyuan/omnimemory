@@ -18,6 +18,9 @@ from uuid import UUID
 
 MARKER_NAME = ".omnimemory-media-id"
 PLACEHOLDERS = ("replace-", "your-", "yourssd", "example.com", "<", ">")
+ROOT = Path(__file__).resolve().parents[1]
+# Read by this preflight itself rather than by compose.home.yml.
+PREFLIGHT_KEYS = frozenset({"OMNI_MEDIA_ID", "OMNI_MEDIA_MOUNTPOINT", "OMNI_MIN_FREE_BYTES"})
 
 
 class PreflightError(ValueError):
@@ -107,6 +110,28 @@ def validate_config(config: dict[str, str]) -> None:
         raise PreflightError("OMNI_HTTP_PORT must be an unprivileged TCP port (1024–65535).") from None
 
 
+def compose_keys() -> set[str]:
+    """Variables compose.home.yml interpolates; anything else in .env.home is ignored."""
+    return set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", (ROOT / "compose.home.yml").read_text()))
+
+
+def validate_config_file(config: dict[str, str]) -> Path:
+    ignored = sorted(set(config) - compose_keys() - PREFLIGHT_KEYS)
+    if ignored:
+        raise PreflightError(
+            f"The home runtime does not read {', '.join(ignored)} from the environment file; "
+            "move application settings to omnimemory.yaml (see omnimemory.example.yaml)."
+        )
+    path = Path(required(config, "OMNI_CONFIG_FILE")).expanduser()
+    if not path.is_absolute():
+        path = (ROOT / path).resolve()
+    if not path.is_file():
+        raise PreflightError(
+            f"OMNI_CONFIG_FILE {path} does not exist; copy omnimemory.example.yaml to it and edit as needed."
+        )
+    return path
+
+
 def validate_media(config: dict[str, str], *, initialize: bool = False) -> Path:
     raw_directory = required(config, "OMNI_MEDIA_DIRECTORY")
     directory = Path(raw_directory)
@@ -167,6 +192,7 @@ def validate_media(config: dict[str, str], *, initialize: bool = False) -> Path:
 def check(env_file: Path, *, initialize: bool = False) -> dict[str, str]:
     config = read_env(env_file)
     validate_config(config)
+    validate_config_file(config)
     validate_media(config, initialize=initialize)
     return config
 

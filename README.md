@@ -233,10 +233,10 @@ If you prefer manual control or need to customize the setup, follow the instruct
 
 ### Local Environment Setup (Manual)
 
-1. Copy `.env.example` to `.env` at the repo root. This single file configures both Docker Compose and API/Celery.
+1. Copy `.env.example` to `.env` and `omnimemory.example.yaml` to `omnimemory.yaml` at the repo root. `.env` holds credentials, hosts and URLs (used by Docker Compose and API/Celery); `omnimemory.yaml` holds models, feature switches and limits. Environment variables override the YAML file.
    - Set `AUTHENTIK_SECRET_KEY` and a valid `AUTHENTIK_IMAGE_TAG` if you plan to use local OIDC.
    - If you want uploads to work from the web UI or seed script, keep `STORAGE_PROVIDER=s3` with the RustFS defaults or switch to Supabase.
-   - If the frontend cannot reach the API due to CORS, set `CORS_ALLOW_ORIGINS=http://localhost:3000` (comma-separated for multiple origins).
+   - If the frontend cannot reach the API due to CORS, set `CORS_ALLOW_ORIGINS=["http://localhost:3000"]` (a JSON list for multiple origins).
 2. Start supporting services:
    ```bash
    make dev-up

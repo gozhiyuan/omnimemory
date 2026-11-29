@@ -22,8 +22,8 @@ cd services/api
 uv run python -m app.db.migrator
 ```
 
-Set `TEXT_CAPTURE_ENABLED=true` on the API to permit text writes. The default is
-false. `TEXT_CAPTURE_MAX_CHARS` can lower the 20,000-character request ceiling.
+Set `text.capture_enabled: true` in `omnimemory.yaml` to permit text writes. The
+default is false. `text.capture_max_chars` can lower the 20,000-character request ceiling.
 All content-bearing fields, search ranges, page sizes, and provenance lists have
 explicit bounds. Unknown request fields are rejected.
 

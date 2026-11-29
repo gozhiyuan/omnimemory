@@ -13,7 +13,8 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?i)((?:^|[?&\s])(?:Signature|code|access_token|refresh_token|id_token|client_secret)=)[^&\s\"']+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(\"(?:access_token|refresh_token|id_token|client_secret|password|token)\"\s*:\s*\")[^\"]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(x-device-token\s*[:=]\s*)\S+"), r"\1[REDACTED]"),
-    (re.compile(r"([a-z][a-z0-9+.-]*://[^:/\s@]+:)[^@\s/]+(@)"), r"\1[REDACTED]\2"),
+    # user:password@ in any URL; the username may be empty (redis://:password@host).
+    (re.compile(r"([a-z][a-z0-9+.-]*://[^:/\s@]*:)[^@\s/]+(@)"), r"\1[REDACTED]\2"),
 ]
 
 

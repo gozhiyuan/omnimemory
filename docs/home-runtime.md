@@ -2,12 +2,13 @@
 
 `compose.home.yml` runs a production web build, API, worker and scheduler behind one loopback HTTP entry point. Postgres, Valkey, Qdrant and RustFS have no published host ports. Tailscale Serve can terminate HTTPS in front of the gateway after the operator has reviewed their tailnet access policy.
 
-This is the home deployment foundation for v0.2.0. It is separate from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel, migrate an existing media disk, or provide a verified backup/restore implementation.
+This is the home deployment for v0.2.0. It is separate from the existing development stack. It does not deploy anything automatically, set up an identity provider, publish a tunnel or migrate an existing media disk. Backups, verification and restore are covered in [backup-restore.md](backup-restore.md) and by `omni home backup|verify|restore`.
 
 ## Configure a new test instance
 
 1. Install Docker Desktop with Compose v2 on the Mac. Keep the existing production instance separate while testing this profile. Configure Docker Desktop file sharing for the selected media directory.
 2. Copy `.env.home.example` to `.env.home` and restrict its permissions (`chmod 600 .env.home`). The real file contains server credentials and must remain untracked. Use long independently generated random values. `REDIS_PASSWORD` must use URL-safe letters, digits, `_` or `-` because it enters a Redis URL.
+   Then copy `omnimemory.example.yaml` to `omnimemory.yaml` (the path in `OMNI_CONFIG_FILE`). That file holds models, feature switches and limits; it is mounted read-only into the API, worker, scheduler and backup containers. Credentials are refused there, and `.env.home` may only contain keys that `compose.home.yml` reads, so preflight fails if an application setting such as `MCP_ENABLED` is left in `.env.home`. Restart the services after editing `omnimemory.yaml`.
 3. Choose an **existing** media directory. For an external SSD, set `OMNI_MEDIA_MOUNTPOINT` to its actual mount root, such as `/Volumes/MemorySSD`, and `OMNI_MEDIA_DIRECTORY` to an existing child directory. Leave the mountpoint empty only when intentionally using a directory on the internal disk. The startup helper never creates or formats a directory or disk.
 4. Generate a UUID for `OMNI_MEDIA_ID`, for example with `python3 -c 'import uuid; print(uuid.uuid4())'`. Initialize the identity marker only after checking the selected directory:
 
@@ -80,7 +81,7 @@ docker compose --env-file .env.home --project-name omnimemory-home-test -f compo
 
 `stop` preserves data. Do not run `down --volumes` for a real memory library. Keep the Mac awake and connected; its screen can turn off. FileVault unlock, Docker Desktop startup and host connectivity still determine whether the service returns after a reboot or power failure.
 
-The preflight checks run at intentional startup, not continuously inside the running object server. They do not guarantee safe hot-unplug behavior. Stop writes before disconnecting an external disk, and verify its marker/mount before restarting. Docker auto-restart does not re-run the host helper. A persistent runtime disk guard, disk-full behavior during requests, durable DB outbox/job recovery, coherent backups, tombstone-aware restores and disk migration remain separate release tasks. Redis AOF and a restart policy alone do not prove that processing jobs survive every failure.
+The preflight checks run at intentional startup, not continuously inside the running object server. They do not guarantee safe hot-unplug behavior. Stop writes before disconnecting an external disk, and verify its marker/mount before restarting. Docker auto-restart does not re-run the host helper. A persistent runtime disk guard, disk-full behavior during requests and disk migration are not implemented. Processing jobs are recorded in Postgres before they are queued: a job whose worker dies is retried after 30 minutes without a heartbeat, and a broker restart loses no jobs. Backups are coherent (taken with writers stopped) and restores reapply later deletions.
 
 Keep a recoverable backup before applying schema changes or importing existing data. This standalone profile does not adopt, copy, reset or relabel the existing development volumes. Restoring a database and object library must be verified together; NAS redundancy is not a backup.
 
@@ -103,10 +104,10 @@ References: [Docker Compose service configuration](https://docs.docker.com/refer
 
 ## Optional text and MCP capabilities
 
-After the text-memory PR is integrated, set `TEXT_CAPTURE_ENABLED=true` to enable
-private text saves. `MCP_ENABLED=true` additionally exposes the authenticated
-endpoint at `<OMNI_PUBLIC_BASE_URL>/api/mcp/`. To permit selected text capture
-through MCP, also set `MCP_TEXT_CAPTURE_ENABLED=true` and grant the connecting
+In `omnimemory.yaml`, set `text.capture_enabled: true` to enable private text
+saves. `mcp.enabled: true` additionally exposes the authenticated endpoint at
+`<OMNI_PUBLIC_BASE_URL>/api/mcp/`. To permit selected text capture through MCP,
+also set `mcp.text_capture_enabled: true` and grant the connecting
 credential `memory:write`. Read access separately requires `memory:read`. All
 three features default to disabled; enabling a tool does not change scopes.
 

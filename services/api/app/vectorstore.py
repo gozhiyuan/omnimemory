@@ -254,7 +254,13 @@ def _build_filter(
     owner = vector_owner_filter(user_id)
     owner_condition = qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=owner))
     shared = [str(value) for value in shared_context_ids]
-    must: list[Any] = [] if shared else [owner_condition]
+    # The tenant scope is always a mandatory clause: own points, or points the
+    # database says are shared with this viewer. It can never be omitted.
+    scope: Any = (
+        qmodels.Filter(should=[owner_condition, qmodels.HasIdCondition(has_id=shared)])
+        if shared else owner_condition
+    )
+    must: list[Any] = [scope]
     if is_episode is not None:
         must.append(qmodels.FieldCondition(key="is_episode", match=qmodels.MatchValue(value=is_episode)))
     if context_type:
@@ -286,12 +292,6 @@ def _build_filter(
             datetime_range_cls = getattr(qmodels, "DatetimeRange", None) or getattr(qmodels, "DateTimeRange", None)
             if datetime_range_cls and range_kwargs:
                 must.append(qmodels.FieldCondition(key="event_time_utc", range=datetime_range_cls(**range_kwargs)))
-    if not must:
-        return None
-    if shared:
-        # Own points, or points shared with the viewer's household (checked in
-        # the database for this query); callers recheck results before use.
-        return qmodels.Filter(must=must or None, should=[owner_condition, qmodels.HasIdCondition(has_id=shared)])
     return qmodels.Filter(must=must)
 
 

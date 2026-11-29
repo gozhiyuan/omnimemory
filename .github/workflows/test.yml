@@ -19,6 +19,10 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U omnimemory_test -d omnimemory_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      qdrant:
+        image: qdrant/qdrant:v1.20.2
+        ports:
+          - 6333:6333
     env:
       REDIS_URL: redis://localhost:6379/0
       QDRANT_URL: http://localhost:6333
@@ -27,6 +31,7 @@ jobs:
       POSTGRES_USER: lifelog
       POSTGRES_PASSWORD: lifelog
       OMNIMEMORY_TEST_DATABASE_URL: postgresql+asyncpg://omnimemory_test:isolated_ci_only@localhost:5432/omnimemory_test
+      OMNIMEMORY_TEST_QDRANT_URL: http://localhost:6333
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python

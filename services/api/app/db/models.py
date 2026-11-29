@@ -134,7 +134,7 @@ class SourceItem(Base):
     __table_args__ = (
         CheckConstraint("item_type IN ('photo','video','audio','document')", name="source_items_item_type_check"),
         CheckConstraint(
-            "processing_status IN ('pending','processing','completed','failed')",
+            "processing_status IN ('pending','processing','completed','failed','paused')",
             name="source_items_processing_status_check",
         ),
         UniqueConstraint("device_id", "device_seq", name="source_items_device_seq_idx"),

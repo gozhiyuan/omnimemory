@@ -96,9 +96,11 @@ async def _process_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
                 await jobs.checkpoint(session, job_id, step_name)
 
         try:
-            await run_pipeline(session, item, payload, on_step_done=on_step_done)
+            artifacts = await run_pipeline(session, item, payload, on_step_done=on_step_done)
             await _sync_openclaw_contexts_for_item(session, item)
-            item.processing_status = "completed"
+            paused = bool(artifacts.get("budget_paused")) if artifacts is not None else False
+            item.processing_status = "paused" if paused else "completed"
+            item.processing_error = "Monthly AI budget reached; analysis resumes when budget allows" if paused else None
             item.processed_at = datetime.utcnow()
             await record_change(session, item.user_id, "source_item", item.id, "processed")
             await session.commit()

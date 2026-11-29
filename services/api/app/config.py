@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     embedding_dimension: int = Field(default=3072, ge=1, description="Embedding vector size")
     embedding_provider: Literal["gemini", "none"] = "gemini"
     embedding_model: str = "gemini-embedding-001"
+    # Default monthly AI budget per person in USD; unset means unlimited.
+    ai_monthly_budget_usd: Optional[float] = Field(default=None, ge=0)
     embedding_batch_size: int = Field(default=16, ge=1)
     embedding_timeout_seconds: int = 30
     postgres_host: str = "localhost"

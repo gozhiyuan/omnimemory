@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Dict
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..budgets import budget_status
 from ..config import get_settings
 from ..db.models import SourceItem
 from ..storage import get_storage_provider
@@ -161,6 +162,11 @@ async def run_pipeline(
         user_settings=user_settings,
     )
     artifacts = PipelineArtifacts(ArtifactStore(session, item))
+    if (await budget_status(session, item.user_id)).exceeded:
+        # Keep the original and cheap steps; paid analysis waits for budget.
+        artifacts.skip_expensive = True
+        artifacts.set("budget_paused", True)
+        logger.info("Pipeline paid steps paused by AI budget item={}", item.id)
     steps = get_pipeline_steps(item.item_type)
     logger.info("Pipeline start item={} steps={}", item.id, [step.name for step in steps])
     for step in steps:

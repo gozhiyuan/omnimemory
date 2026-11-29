@@ -8,12 +8,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import generate_api_key, get_api_key_prefix, get_current_user_id, API_KEY_PREFIX
-from ..db.models import ApiKey, UserSettings
+from ..access import owned
+from ..budgets import budget_status
+from ..db.models import ApiKey, SourceItem, UserSettings
 from ..db.session import get_session
 from ..recaps import resolve_week_window
 from ..tasks.recaps import weekly_recap_for_user
@@ -297,3 +299,26 @@ async def revoke_api_key(
     await session.commit()
 
     return {"success": True, "message": "API key revoked."}
+
+
+class AiBudgetResponse(BaseModel):
+    month_start: datetime
+    budget_usd: Optional[float]
+    spent_usd: float
+    paused: bool
+    paused_items: int
+
+
+@router.get("/settings/ai-budget", response_model=AiBudgetResponse)
+async def get_ai_budget(
+    user_id: UUID = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+) -> AiBudgetResponse:
+    status = await budget_status(session, user_id)
+    paused_items = (await session.execute(
+        select(func.count()).select_from(SourceItem)
+        .where(owned(SourceItem, user_id), SourceItem.processing_status == "paused")
+    )).scalar_one()
+    return AiBudgetResponse(month_start=status.month_start, budget_usd=status.budget_usd,
+                            spent_usd=round(status.spent_usd, 6), paused=status.exceeded,
+                            paused_items=paused_items)

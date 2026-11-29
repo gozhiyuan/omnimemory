@@ -29,6 +29,10 @@ def configure_celery() -> None:
                 "task": "jobs.dispatch",
                 "schedule": 30.0,
             },
+            "budgets-resume": {
+                "task": "budgets.resume_paused",
+                "schedule": crontab(hour=1, minute=15),
+            },
             "health-ping": {
                 "task": "health.ping",
                 "schedule": 60.0,

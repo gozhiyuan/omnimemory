@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { UploadCloud, CheckCircle2, FileImage, X, AlertCircle, ChevronDown, FileText, Mic, Play, Video } from 'lucide-react';
-import { apiGet, apiPost } from '../services/api';
+import { apiGet, apiPost, apiPostQuiet } from '../services/api';
+import { MultipartUnsupported, UploadPaused, UploadProgress, uploadResumable, withRetry } from '../services/resumableUpload';
 import { PageMotion } from './PageMotion';
 import { useSettings } from '../contexts/SettingsContext';
 import { useI18n } from '../i18n/useI18n';
@@ -31,6 +32,9 @@ export const UploadManager: React.FC = () => {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploadedCount, setUploadedCount] = useState(0);
+  const [batchTotal, setBatchTotal] = useState(0);
+  const [progress, setProgress] = useState<Record<string, UploadProgress>>({});
+  const [paused, setPaused] = useState(false);
   const [googleStatus, setGoogleStatus] = useState<GooglePhotosStatus | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
@@ -126,6 +130,8 @@ export const UploadManager: React.FC = () => {
     if (e.target.files && e.target.files.length > 0) {
       handleFiles(e.target.files);
     }
+    // Let the same file be chosen again, for example to resume it after a reload.
+    e.target.value = '';
   };
 
   const handleFiles = (fileList: FileList) => {
@@ -139,75 +145,116 @@ export const UploadManager: React.FC = () => {
   const removeFile = (index: number) => {
     setFiles(prev => prev.filter((_, i) => i !== index));
     setSuccess(false);
+    setPaused(false);
   };
 
   const clearFiles = () => {
     setFiles([]);
+    setProgress({});
+    setPaused(false);
     setSuccess(false);
     setError(null);
     setUploadedCount(0);
   };
 
+  // Same file selected again (after a reload, say) maps to the same entry and server session.
+  const fileId = (file: File) => `${file.name}|${file.size}|${file.lastModified}`;
+
+  /** The original single PUT, for storage without multipart support. */
+  const uploadSingle = async (file: File, contentType: string): Promise<string> => {
+    const uploadDate = file.lastModified ? new Date(file.lastModified) : new Date();
+    const uploadMeta = await apiPost<UploadUrlResponse>('/storage/upload-url', {
+      filename: file.name,
+      content_type: contentType,
+      prefix: 'uploads/ui',
+      path_date: formatDateKey(uploadDate, timeZone),
+    });
+    if (!uploadMeta.url) {
+      throw new Error(t('Upload URL missing for {name}', { name: file.name }));
+    }
+    const headers = { ...(uploadMeta.headers || {}), 'Content-Type': contentType };
+    const uploadResponse = await fetch(uploadMeta.url, { method: 'PUT', headers, body: file });
+    if (!uploadResponse.ok) {
+      const details = (await uploadResponse.text()) || '';
+      throw new Error(
+        t('Upload failed for {name}: {status} {details}', {
+          name: file.name,
+          status: uploadResponse.status,
+          details,
+        }).trim()
+      );
+    }
+    return uploadMeta.key;
+  };
+
+  const uploadOne = async (file: File) => {
+    const contentType = file.type || 'application/octet-stream';
+    const id = fileId(file);
+    let storageKey: string;
+    try {
+      storageKey = await uploadResumable(file, contentType, (next) =>
+        setProgress((prev) => ({ ...prev, [id]: next }))
+      );
+    } catch (err) {
+      if (!(err instanceof MultipartUnsupported)) throw err;
+      storageKey = await uploadSingle(file, contentType);
+    }
+    const durationSec = await getMediaDuration(file);
+    // Ingesting the same storage key again returns the existing item, so a
+    // retry after a lost response cannot create a duplicate.
+    await withRetry(
+      () => apiPostQuiet<IngestResponse>('/upload/ingest', {
+        storage_key: storageKey,
+        item_type: inferItemType(file),
+        content_type: contentType,
+        original_filename: file.name,
+        size_bytes: file.size,
+        duration_sec: durationSec,
+        client_tz_offset_minutes: getTimeZoneOffsetMinutes(new Date(), timeZone),
+      }),
+      (phase) => setProgress((prev) => ({ ...prev, [id]: { phase, sentBytes: file.size, totalBytes: file.size } }))
+    );
+  };
+
   const handleUpload = async () => {
     if (files.length === 0) return;
+    const batch = [...files];
     setUploading(true);
     setError(null);
     setSuccess(false);
+    setPaused(false);
     setUploadedCount(0);
+    setBatchTotal(batch.length);
 
     try {
-      for (const file of files) {
-        const contentType = file.type || 'application/octet-stream';
-        const uploadDate = file.lastModified ? new Date(file.lastModified) : new Date();
-        const uploadMeta = await apiPost<UploadUrlResponse>('/storage/upload-url', {
-          filename: file.name,
-          content_type: contentType,
-          prefix: 'uploads/ui',
-          path_date: formatDateKey(uploadDate, timeZone),
-        });
-        if (!uploadMeta.url) {
-          throw new Error(t('Upload URL missing for {name}', { name: file.name }));
-        }
-
-        const headers = { ...(uploadMeta.headers || {}), 'Content-Type': contentType };
-        const uploadResponse = await fetch(uploadMeta.url, {
-          method: 'PUT',
-          headers,
-          body: file,
-        });
-        if (!uploadResponse.ok) {
-          const responseText = await uploadResponse.text();
-          const details = responseText || '';
-          throw new Error(
-            t('Upload failed for {name}: {status} {details}', {
-              name: file.name,
-              status: uploadResponse.status,
-              details,
-            }).trim()
-          );
-        }
-
-        const durationSec = await getMediaDuration(file);
-        await apiPost<IngestResponse>('/upload/ingest', {
-          storage_key: uploadMeta.key,
-          item_type: inferItemType(file),
-          content_type: contentType,
-          original_filename: file.name,
-          size_bytes: file.size,
-          duration_sec: durationSec,
-          client_tz_offset_minutes: getTimeZoneOffsetMinutes(new Date(), timeZone),
-        });
-
+      for (const file of batch) {
+        await uploadOne(file);
+        // Finished files leave the list, so Resume continues with the rest.
+        setFiles((prev) => prev.filter((candidate) => candidate !== file));
         setUploadedCount((count) => count + 1);
       }
-
       setSuccess(true);
-      setFiles([]);
+      setProgress({});
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Upload failed.'));
+      if (err instanceof UploadPaused) {
+        setPaused(true);
+        setError(t('Upload paused after repeated network errors. Finished parts are saved; Resume continues where it stopped.'));
+      } else {
+        setError(err instanceof Error ? err.message : t('Upload failed.'));
+      }
     } finally {
       setUploading(false);
     }
+  };
+
+  const progressLabel = (file: File) => {
+    const state = progress[fileId(file)];
+    if (!state) return null;
+    if (state.phase === 'waiting') return t('Waiting for network…');
+    if (state.phase === 'retrying') return t('Connection problem, retrying…');
+    if (state.phase === 'completing') return t('Finishing…');
+    if (state.phase === 'done') return t('Uploaded');
+    return `${Math.floor((100 * state.sentBytes) / Math.max(1, state.totalBytes))}%`;
   };
 
   const loadGoogleStatus = async () => {
@@ -474,17 +521,46 @@ export const UploadManager: React.FC = () => {
                 </button>
               </div>
               <div className="max-h-40 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
-                {files.map((file, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-xs p-2 bg-slate-50 rounded">
-                    <div className="flex items-center truncate">
-                      <FileImage className="w-4 h-4 text-slate-400 mr-2" />
-                      <span className="truncate max-w-[150px]">{file.name}</span>
+                {files.map((file, idx) => {
+                  const state = progress[fileId(file)];
+                  const label = progressLabel(file);
+                  return (
+                    <div key={fileId(file)} className="text-xs p-2 bg-slate-50 rounded">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center min-w-0">
+                          <FileImage className="w-4 h-4 shrink-0 text-slate-400 mr-2" />
+                          <span className="truncate">{file.name}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {label && <span className="text-slate-500" aria-live="polite">{label}</span>}
+                          <button
+                            onClick={() => removeFile(idx)}
+                            disabled={uploading}
+                            aria-label={t('Remove {name}', { name: file.name })}
+                            className="text-slate-400 hover:text-slate-600 disabled:opacity-40"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </div>
+                      {state && (
+                        <div
+                          role="progressbar"
+                          aria-label={t('Upload progress for {name}', { name: file.name })}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.floor((100 * state.sentBytes) / Math.max(1, state.totalBytes))}
+                          className="mt-1.5 h-1 rounded bg-slate-200 overflow-hidden"
+                        >
+                          <div
+                            className={`h-full ${state.phase === 'waiting' || state.phase === 'retrying' ? 'bg-amber-400' : 'bg-primary-500'}`}
+                            style={{ width: `${(100 * state.sentBytes) / Math.max(1, state.totalBytes)}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
-                    <button onClick={() => removeFile(idx)} className="text-slate-400 hover:text-slate-600">
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <button 
                 onClick={handleUpload}
@@ -499,10 +575,10 @@ export const UploadManager: React.FC = () => {
                     </svg>
                     {t('Uploading {current}/{total}', {
                       current: uploadedCount,
-                      total: files.length,
+                      total: batchTotal,
                     })}
                   </>
-                ) : t('Start Processing')}
+                ) : paused ? t('Resume upload') : t('Start Processing')}
               </button>
             </div>
           )}

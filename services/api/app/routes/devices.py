@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import writable
 from ..auth import get_current_user_id
 from ..config import get_settings
 from ..db.models import Device, SourceItem, User
@@ -299,7 +300,7 @@ async def ingest_device_item(
         raise HTTPException(status_code=404, detail="Storage object not found")
     existing = await session.execute(
         select(SourceItem).where(
-            SourceItem.user_id == device.user_id,
+            writable(SourceItem, device.user_id),
             SourceItem.device_id == device.id,
             SourceItem.device_seq == request.seq,
         )

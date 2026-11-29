@@ -23,6 +23,13 @@
 - Single and batch ingestion validate storage references before creating source items or dispatching tasks; batch errors are reported per item.
 - Storage ownership checks are not completion of Family sharing. Full household grants must later enter the same access policy.
 
+## Access policy
+
+- `app/access.py` is the single policy for shareable memory models (`SourceItem`, `ProcessedContext`, `DerivedArtifact`, `TextMemory`). Viewer queries filter with `readable(model, user_id)`; owner mutations with `writable(model, user_id)`. Both are owner-only today; Family grants extend `readable()` only. A test fails when a viewer path filters these models directly. Background tasks, pipeline steps, and admin scripts act as the owner and are exempt.
+- Personal records (settings, API keys, chat sessions, usage, upload reservations) are never shared and keep direct owner filters.
+- Vector queries must name an owner; `vector_owner_filter()` refuses unscoped searches.
+- Every authenticated mutation route declares its capability in `auth.ROUTE_CAPABILITIES`, keyed by method and route template. A test fails on undeclared or stale entries. Undeclared mutations fall back to the broad historical `write` scope.
+
 ## Selected text capture
 
 - Capture is a bounded memory operation, not a conversation listener, all-chat sync, or a Notion writer.

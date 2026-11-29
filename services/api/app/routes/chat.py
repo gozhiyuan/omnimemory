@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..ai import analyze_image_with_vlm, generate_image_with_gemini, summarize_text_with_gemini
 from ..ai.prompts import (
     build_lifelog_cartoon_agent_prompt,
@@ -611,7 +612,7 @@ async def _load_agent_day_context(
     summary_stmt = (
         select(ProcessedContext)
         .where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.context_type == "daily_summary",
             ProcessedContext.start_time_utc >= start,
             ProcessedContext.start_time_utc < end,
@@ -625,7 +626,7 @@ async def _load_agent_day_context(
     ctx_stmt = (
         select(ProcessedContext)
         .where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.context_type != "daily_summary",
             ProcessedContext.event_time_utc >= start,
             ProcessedContext.event_time_utc < end,
@@ -654,7 +655,7 @@ async def _load_agent_range_context(
     summary_stmt = (
         select(ProcessedContext)
         .where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.context_type == "daily_summary",
             ProcessedContext.start_time_utc >= start,
             ProcessedContext.start_time_utc < end,
@@ -667,7 +668,7 @@ async def _load_agent_range_context(
     ctx_stmt = (
         select(ProcessedContext)
         .where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.context_type != "daily_summary",
             ProcessedContext.event_time_utc >= start,
             ProcessedContext.event_time_utc < end,
@@ -2274,7 +2275,7 @@ async def agent_day_insights(
     item_stmt = (
         select(SourceItem.item_type, func.count(SourceItem.id))
         .where(
-            SourceItem.user_id == user_id,
+            readable(SourceItem, user_id),
             SourceItem.processing_status == "completed",
             event_time_expr >= start,
             event_time_expr < end,

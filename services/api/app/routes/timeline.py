@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 
+from ..access import readable, writable
 from ..auth import get_current_user_id
 from ..celery_app import celery_app
 from ..ai import transcribe_media
@@ -417,7 +418,7 @@ async def _sync_openclaw_summary_after_update(
 
         start, end = _summary_window(summary_date, tz_offset_minutes)
         episode_stmt = select(ProcessedContext).where(
-            ProcessedContext.user_id == user_id,
+            writable(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(True),
             ProcessedContext.context_type == "activity_context",
             ProcessedContext.start_time_utc.is_not(None),
@@ -505,7 +506,7 @@ async def get_timeline(
     offset = timedelta(minutes=offset_minutes)
 
     stmt = select(SourceItem).where(
-        SourceItem.user_id == user_id,
+        readable(SourceItem, user_id),
         SourceItem.processing_status == "completed",
     )
     event_time_expr = func.coalesce(SourceItem.event_time_utc, SourceItem.created_at)
@@ -562,7 +563,7 @@ async def get_timeline(
         }
 
         context_stmt = select(ProcessedContext).where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(False),
             ProcessedContext.source_item_ids.overlap(item_ids),
         )
@@ -762,7 +763,7 @@ async def get_timeline(
 
     episodes_by_date: dict[date, list[TimelineEpisode]] = defaultdict(list)
     episode_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type != "daily_summary",
     )
@@ -823,7 +824,7 @@ async def get_timeline(
 
     daily_summaries_by_date: dict[date, TimelineDailySummary] = {}
     daily_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type == "daily_summary",
     )
@@ -1133,7 +1134,7 @@ async def get_timeline_items(
 
     event_time_expr = func.coalesce(SourceItem.event_time_utc, SourceItem.created_at)
     filters = [
-        SourceItem.user_id == user_id,
+        readable(SourceItem, user_id),
         SourceItem.processing_status == "completed",
     ]
     if start_date:
@@ -1182,7 +1183,7 @@ async def get_timeline_items(
         }
 
         context_stmt = select(ProcessedContext).where(
-            ProcessedContext.user_id == user_id,
+            readable(ProcessedContext, user_id),
             ProcessedContext.is_episode.is_(False),
             ProcessedContext.source_item_ids.overlap(item_ids),
         )
@@ -1428,7 +1429,7 @@ async def get_timeline_item_detail(
         caption = caption_payload.get("text")
 
     context_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(False),
         ProcessedContext.source_item_ids.contains([item.id]),
     )
@@ -1523,7 +1524,7 @@ async def get_timeline_episode_detail(
     session: AsyncSession = Depends(get_session),
 ) -> TimelineEpisodeDetail:
     episode_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.processor_versions["episode_id"].astext == episode_id,
     )
@@ -1719,7 +1720,7 @@ async def update_episode_detail(
     session: AsyncSession = Depends(get_session),
 ) -> TimelineEpisodeDetail:
     context_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        writable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type == payload.context_type,
         ProcessedContext.processor_versions["episode_id"].astext == episode_id,
@@ -1806,7 +1807,7 @@ async def delete_timeline_item(
     updated_contexts: list[ProcessedContext] = []
     deleted_context_ids: list[str] = []
     context_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        writable(ProcessedContext, user_id),
         ProcessedContext.source_item_ids.contains([item.id]),
     )
     context_rows = await session.execute(context_stmt)
@@ -1827,7 +1828,7 @@ async def delete_timeline_item(
                 affected_episode_items.setdefault(episode_key, remaining[0])
 
     canonical_stmt = select(SourceItem).where(
-        SourceItem.user_id == user_id,
+        writable(SourceItem, user_id),
         SourceItem.canonical_item_id == item.id,
         SourceItem.id != item.id,
     )
@@ -1839,7 +1840,7 @@ async def delete_timeline_item(
         dup_stmt = (
             select(SourceItem)
             .where(
-                SourceItem.user_id == user_id,
+                writable(SourceItem, user_id),
                 SourceItem.content_hash == item.content_hash,
                 SourceItem.id != item.id,
             )

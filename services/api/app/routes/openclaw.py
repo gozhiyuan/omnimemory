@@ -19,6 +19,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..access import readable
 from ..ai.prompt_manager import get_prompt_manager
 from ..ai.prompt_manifest import (
     get_api_updatable_prompts,
@@ -546,7 +547,7 @@ async def timeline_for_openclaw(
     # Fetch daily summary
     daily_summary_text: Optional[str] = None
     daily_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type == "daily_summary",
         func.coalesce(ProcessedContext.start_time_utc, ProcessedContext.event_time_utc) >= start_dt,
@@ -560,7 +561,7 @@ async def timeline_for_openclaw(
 
     # Fetch episodes for the day
     episode_stmt = select(ProcessedContext).where(
-        ProcessedContext.user_id == user_id,
+        readable(ProcessedContext, user_id),
         ProcessedContext.is_episode.is_(True),
         ProcessedContext.context_type != "daily_summary",
         func.coalesce(ProcessedContext.start_time_utc, ProcessedContext.event_time_utc) >= start_dt,

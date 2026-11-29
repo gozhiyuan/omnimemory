@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from sqlalchemy import func, select
 
+from .access import readable
 from .auth import AuthUser, get_current_user, require_scope
 from .config import Settings, get_settings
 from .db.session import get_sessionmaker
@@ -124,7 +125,7 @@ def create_memory_mcp(settings: Settings) -> FastMCP:
             )
             event_time = func.coalesce(SourceItem.event_time_utc, SourceItem.captured_at)
             rows = (await session.execute(select(SourceItem).where(
-                SourceItem.user_id == user.id, event_time >= start_utc, event_time < end_utc,
+                readable(SourceItem, user.id), event_time >= start_utc, event_time < end_utc,
             ).order_by(event_time, SourceItem.id).limit(201))).scalars().all()
             media = [{
                 "source_item_id": str(item.id), "item_type": item.item_type,

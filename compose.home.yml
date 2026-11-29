@@ -165,6 +165,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Operator-only: `docker compose --profile ops run --rm backup create`.
+  backup:
+    <<: *api-service
+    profiles: [ops]
+    entrypoint: [/app/.venv/bin/python, -m, app.scripts.backup]
+    command: [--help]
+    volumes:
+      - type: bind
+        source: ${OMNI_BACKUP_DIRECTORY:-/nonexistent-backup-directory}
+        target: /backups
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OMNI_MEDIA_DIRECTORY:?Set OMNI_MEDIA_DIRECTORY}
+        target: /media-check
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   gateway:
     build:
       context: ./apps/web

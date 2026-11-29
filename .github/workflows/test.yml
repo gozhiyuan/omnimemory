@@ -50,15 +50,19 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - name: Install API dependencies
-        run: pip install -e services/api[dev]
+        working-directory: services/api
+        run: |
+          pip install uv
+          uv sync --locked --extra dev
       - name: Wait for the S3-compatible store
         run: |
           for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:9000 && exit 0; sleep 2; done
           echo "RustFS did not start" && exit 1
       - name: Run API tests
-        run: pytest services/api/tests
+        working-directory: services/api
+        run: uv run --locked --extra dev pytest tests
 
   web-build:
     runs-on: ubuntu-latest

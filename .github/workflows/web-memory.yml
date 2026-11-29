@@ -18,7 +18,7 @@ jobs:
           - 5432:5432
         options: --health-cmd "pg_isready -U lifelog" --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
-        image: valkey/valkey:8-alpine
+        image: valkey/valkey:7-alpine
         ports:
           - 6379:6379
       qdrant:
@@ -66,12 +66,14 @@ jobs:
         working-directory: apps/web
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
       - name: Start the disposable ingest backend
+        working-directory: services/api
         run: |
-          pip install -e services/api
-          python orchestration/home/init_storage.py
-          python - <<'PY'
+          pip install uv
+          uv sync --locked --no-dev
+          .venv/bin/python ../../orchestration/home/init_storage.py
+          .venv/bin/python - <<'PY'
           from app.storage import get_storage_provider
           store = get_storage_provider()
           store.client.put_bucket_cors(Bucket='originals', CORSConfiguration={'CORSRules': [{
@@ -81,11 +83,18 @@ jobs:
               'ExposeHeaders': ['ETag'],
           }]})
           PY
-          python -m app.db.migrator
-          python -m celery -A app.celery_app.celery_app worker --pool=solo --loglevel=warning > /tmp/omni-browser-worker.log 2>&1 &
-          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/omni-browser-api.log 2>&1 &
-          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/openapi.json -o /dev/null && exit 0; sleep 2; done
-          cat /tmp/omni-browser-api.log
+          .venv/bin/python -m app.db.migrator
+          .venv/bin/celery -A app.celery_app.celery_app worker --pool=solo --loglevel=warning > /tmp/omni-browser-worker.log 2>&1 &
+          worker_pid=$!
+          .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/omni-browser-api.log 2>&1 &
+          api_pid=$!
+          for attempt in $(seq 1 15); do
+            if ! kill -0 "$worker_pid" "$api_pid"; then break; fi
+            if curl -fsS --max-time 4 http://127.0.0.1:8000/health/celery | jq -e '.status == "pong"' >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
           exit 1
       - name: Run all browser scenarios
         run: npx playwright test --workers=1

@@ -26,12 +26,12 @@ RUN install -d /usr/share/postgresql-common/pgdg \
 WORKDIR /app
 
 # Copy all source files
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY app ./app
 COPY migrations ./migrations
 
 # Create virtual environment and install dependencies
-RUN uv venv && uv sync --no-dev
+RUN uv sync --locked --no-dev
 
 # Expose port
 EXPOSE 8000

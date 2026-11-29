@@ -50,4 +50,6 @@ source, and do not save health details into OmniMemory unless the user asks.
 4. Do not claim access to the user's full chat history; you only have this
    conversation.
 5. Report each outcome separately: "Saved to memory: yes. Journal updated:
-   failed, retrying."
+   failed, retrying." A save that returned `status: ready` is durable even if
+   the journal write fails; retrying with the same `idempotency_key` returns
+   `replayed: true` and the same `memory_id`, never a second memory.

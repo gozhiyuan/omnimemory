@@ -15,6 +15,7 @@ from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
+from .auth import route_template
 from .db.audit_models import AuditEvent
 from .db.session import get_sessionmaker
 
@@ -34,8 +35,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
         actor = getattr(request.state, "audit_actor", None)
         if actor is None:
             return response
-        route = request.scope.get("route")
-        template = getattr(route, "path", None) or request.url.path
+        template = route_template(request) or request.url.path
         params: dict[str, Any] = {k: str(v) for k, v in (request.scope.get("path_params") or {}).items()}
         claims = actor.claims or {}
         event = AuditEvent(

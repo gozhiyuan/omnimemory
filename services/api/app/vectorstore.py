@@ -19,7 +19,7 @@ import httpx
 from .access import vector_owner_filter
 from .embedding_profiles import EmbeddingProfile, active_profile, profile_collections
 from .config import get_settings
-from .ai.usage import log_usage_from_response
+from .ai.usage import log_usage_counts, log_usage_from_response
 
 
 @lru_cache(maxsize=1)
@@ -135,7 +135,13 @@ def _openai_embed(texts: List[str], profile: EmbeddingProfile, *, user_id, item_
                 headers={"Authorization": f"Bearer {settings.openai_api_key}"},
             )
             response.raise_for_status()
-            data = sorted(response.json()["data"], key=lambda entry: entry["index"])
+            payload = response.json()
+            # Embedding spend counts toward the owner's monthly AI budget like any other step.
+            prompt_tokens = (payload.get("usage") or {}).get("prompt_tokens")
+            if isinstance(prompt_tokens, int):
+                log_usage_counts(user_id=user_id, item_id=item_id, provider="openai", model=profile.model,
+                                 step_name=step_name, prompt_tokens=prompt_tokens)
+            data = sorted(payload["data"], key=lambda entry: entry["index"])
             if len(data) != len(batch):
                 raise RuntimeError("Embedding response length mismatch.")
             vectors.extend(entry["embedding"] for entry in data)

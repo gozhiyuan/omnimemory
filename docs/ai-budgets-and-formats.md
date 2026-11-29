@@ -20,7 +20,9 @@ When the limit is reached:
 
 `GET /settings/ai-budget` returns `budget_usd`, `spent_usd`, `paused`, and
 `paused_items`. Costs are estimates from provider token counts and the
-built-in price table, and may differ from the provider's invoice.
+built-in price table (list prices checked 2026-11-29; audio input and thinking
+tokens priced as billed), and may differ from the provider's invoice. OpenAI
+embeddings count toward the budget like Gemini calls.
 
 ## Supported input formats
 

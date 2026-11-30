@@ -2080,7 +2080,7 @@ async def agent_cartoon_day_summary(
     if not caption:
         caption = f"Cartoon summary for {date_label}."
 
-    model = settings.agent_image_model or "gemini-2.5-flash-image"
+    model = settings.agent_image_model or "gemini-3.1-flash-lite-image"
     image_result = await generate_image_with_gemini(
         image_prompt,
         settings,
@@ -2392,7 +2392,7 @@ async def agent_day_insights(
     if payload.include_image:
         if settings.agent_image_provider != "gemini" or not settings.gemini_api_key:
             raise HTTPException(status_code=503, detail="Image model not configured")
-        model = settings.agent_image_model or "gemini-2.5-flash-image"
+        model = settings.agent_image_model or "gemini-3.1-flash-lite-image"
         image_result = await generate_image_with_gemini(
             image_prompt,
             settings,

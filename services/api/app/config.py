@@ -153,7 +153,7 @@ class Settings(BaseSettings):
 
     # Chat/RAG settings
     chat_provider: Literal["gemini", "none"] = "gemini"
-    chat_model: str = "gemini-2.5-flash"
+    chat_model: str = "gemini-3.8-flash"
     chat_temperature: float = 0.7
     chat_max_output_tokens: int = Field(default=512, ge=64)
     chat_timeout_seconds: int = 30
@@ -178,10 +178,10 @@ class Settings(BaseSettings):
 
     # Agent settings
     agent_enabled: bool = True
-    agent_prompt_model: str = "gemini-2.5-pro"
+    agent_prompt_model: str = "gemini-3.8-flash"
     agent_prompt_temperature: float = 0.4
     agent_image_provider: Literal["gemini", "none"] = "none"
-    agent_image_model: str = "gemini-2.5-flash-image"
+    agent_image_model: str = "gemini-3.1-flash-lite-image"
     agent_image_timeout_seconds: int = 60
 
     # Media extraction settings

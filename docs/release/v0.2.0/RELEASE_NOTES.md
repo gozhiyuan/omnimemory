@@ -34,6 +34,18 @@ OpenClaw API routes and automatic file sync. [Legacy compatibility](../../../leg
   must be bound with `app.scripts.bind_oidc_identity` before new sign-ups are
   allowed (`OIDC_LEGACY_REVIEW_COMPLETE`). Data made without authentication
   is moved with `app.scripts.claim_legacy_data`. `migrate_user_id` is retired.
+- **Chat and the agent default to `gemini-3.8-flash`.** Google stops serving
+  the previous defaults, `gemini-2.5-flash` and `gemini-2.5-pro`, on
+  2026-12-01 and bills them at their replacements' rates. Set `chat.model` or
+  `agent.prompt_model` to keep another model. Temperatures are no longer sent
+  to Gemini 3.5 Flash-Lite, 3.6 and later models, which ignore them and will
+  reject them in later releases. Photo, video and audio analysis stays on
+  `gemini-2.5-flash-lite`.
+- **Agent images default to `gemini-3.1-flash-lite-image`.** Google shuts down
+  `gemini-2.5-flash-image` on 2027-03-15. The new default costs about $0.034
+  per image (1K only). Set `agent.image_model: gemini-3-pro-image` for higher
+  quality. Image output is now priced in the AI budget ($30 per 1M image
+  tokens) instead of being reported as unpriced.
 - **API keys default to `memory:read`.** Granular scopes replace broad
   `write` for new keys; old `write` keys keep working.
 - **Uploads only accept media and plain documents**, and ingest checks the

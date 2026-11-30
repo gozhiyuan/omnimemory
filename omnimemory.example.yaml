@@ -29,7 +29,7 @@ agent:
   prompt_model: gemini-3.8-flash
   prompt_temperature: 0.4      # ignored by Gemini 3.5 Flash-Lite, 3.6 and later (not sent)
   image_provider: none         # gemini | none
-  image_model: gemini-2.5-flash-image
+  image_model: gemini-3.1-flash-lite-image
   image_timeout_seconds: 60
 openclaw:
   enabled: false

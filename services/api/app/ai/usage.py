@@ -16,8 +16,8 @@ from ..db.session import get_sessionmaker
 # Standard-tier list prices in USD per 1M tokens, checked 2026-11-29 against
 # https://ai.google.dev/gemini-api/docs/pricing and
 # https://platform.openai.com/docs/pricing. "audio_input" applies to audio
-# prompt tokens where the provider prices them separately; output prices
-# include thinking tokens. Long-prompt tiers (>200k tokens on Pro) are not
+# prompt tokens where the provider prices them separately; "image_output"
+# applies to generated-image tokens; output prices include thinking tokens. Long-prompt tiers (>200k tokens on Pro) are not
 # modeled. Models missing here are reported as unpriced, never guessed.
 #
 # A model whose price changes on a known date has a list of periods; each
@@ -42,6 +42,10 @@ PRICING_TABLE_USD_PER_1M: dict[str, Any] = {
     "gemini-3-flash-preview": {"input": 0.50, "audio_input": 1.00, "output": 3.00},
     "gemini-3.1-flash-lite": {"input": 0.25, "audio_input": 0.50, "output": 1.50},
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
+    # Image models: a 1K image is 1120 tokens on 3.1 Flash Lite Image ($0.0336)
+    # and 1290 on 2.5 Flash Image ($0.039). 2.5 Flash Image shuts down 2027-03-15.
+    "gemini-3.1-flash-lite-image": {"input": 0.25, "output": 1.50, "image_output": 30.00},
+    "gemini-2.5-flash-image": {"input": 0.30, "output": 2.50, "image_output": 30.00},
     "gemini-embedding-001": {"input": 0.15, "output": 0.00},
     "text-embedding-3-small": {"input": 0.02, "output": 0.00},
     "text-embedding-3-large": {"input": 0.13, "output": 0.00},
@@ -66,7 +70,7 @@ def price_for(model: str, at: datetime | None = None) -> Optional[dict[str, floa
 
 def estimate_cost_usd(
     model: str, prompt_tokens: int, output_tokens: int, *, audio_prompt_tokens: int = 0,
-    at: datetime | None = None,
+    image_output_tokens: int = 0, at: datetime | None = None,
 ) -> Optional[float]:
     pricing = price_for(model, at)
     if not pricing:
@@ -74,7 +78,9 @@ def estimate_cost_usd(
     audio = min(max(audio_prompt_tokens, 0), prompt_tokens)
     audio_rate = pricing.get("audio_input", pricing["input"])
     input_cost = ((prompt_tokens - audio) * pricing["input"] + audio * audio_rate) / 1_000_000
-    output_cost = (output_tokens / 1_000_000) * pricing["output"]
+    image = min(max(image_output_tokens, 0), output_tokens)
+    image_rate = pricing.get("image_output", pricing["output"])
+    output_cost = ((output_tokens - image) * pricing["output"] + image * image_rate) / 1_000_000
     return round(input_cost + output_cost, 8)
 
 
@@ -125,7 +131,8 @@ def extract_usage_metadata(response: Any) -> Optional[dict[str, int]]:
         "prompt_tokens": int(prompt_tokens or 0),
         "output_tokens": int(output_tokens or 0),
         "total_tokens": int(total_tokens),
-        "audio_prompt_tokens": _audio_prompt_tokens(usage),
+        "audio_prompt_tokens": _modality_tokens(usage, "prompt_tokens_details", "AUDIO"),
+        "image_output_tokens": _modality_tokens(usage, "candidates_tokens_details", "IMAGE"),
     }
 
 
@@ -134,13 +141,13 @@ def _modality_name(modality: Any) -> str:
     return str(name or "").upper()
 
 
-def _audio_prompt_tokens(usage: Any) -> int:
-    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else getattr(usage, "prompt_tokens_details", None)
+def _modality_tokens(usage: Any, field: str, wanted: str) -> int:
+    details = usage.get(field) if isinstance(usage, dict) else getattr(usage, field, None)
     total = 0
     for entry in details or []:
         modality = entry.get("modality") if isinstance(entry, dict) else getattr(entry, "modality", None)
         count = entry.get("token_count") if isinstance(entry, dict) else getattr(entry, "token_count", None)
-        if _modality_name(modality) == "AUDIO" and isinstance(count, (int, float)):
+        if _modality_name(modality) == wanted and isinstance(count, (int, float)):
             total += int(count)
     return total
 
@@ -216,7 +223,8 @@ def log_usage_from_response(
     output_tokens = usage["output_tokens"]
     total_tokens = usage["total_tokens"]
     cost_usd = estimate_cost_usd(model, prompt_tokens, output_tokens,
-                                 audio_prompt_tokens=usage.get("audio_prompt_tokens", 0))
+                                 audio_prompt_tokens=usage.get("audio_prompt_tokens", 0),
+                                 image_output_tokens=usage.get("image_output_tokens", 0))
     log_ai_usage_event(
         user_id=user_id,
         item_id=item_id,

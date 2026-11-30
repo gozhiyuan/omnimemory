@@ -41,6 +41,11 @@ OpenClaw API routes and automatic file sync. [Legacy compatibility](../../../leg
   to Gemini 3.5 Flash-Lite, 3.6 and later models, which ignore them and will
   reject them in later releases. Photo, video and audio analysis stays on
   `gemini-2.5-flash-lite`.
+- **Agent images default to `gemini-3.1-flash-lite-image`.** Google shuts down
+  `gemini-2.5-flash-image` on 2027-03-15. The new default costs about $0.034
+  per image (1K only). Set `agent.image_model: gemini-3-pro-image` for higher
+  quality. Image output is now priced in the AI budget ($30 per 1M image
+  tokens) instead of being reported as unpriced.
 - **API keys default to `memory:read`.** Granular scopes replace broad
   `write` for new keys; old `write` keys keep working.
 - **Uploads only accept media and plain documents**, and ingest checks the

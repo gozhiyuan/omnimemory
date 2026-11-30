@@ -152,14 +152,14 @@ async function promptEnvValues(existing: EnvConfig): Promise<EnvConfig> {
   values.VIDEO_UNDERSTANDING_MODEL = videoUnderstandingModel;
 
   const imageModelChoices = [
-    { name: "gemini-2.5-flash-image (Fast image generation)", value: "gemini-2.5-flash-image" },
-    { name: "gemini-3-pro-image-preview (Latest, experimental)", value: "gemini-3-pro-image-preview" },
+    { name: "gemini-3.1-flash-lite-image (Recommended, ~$0.03 per image)", value: "gemini-3.1-flash-lite-image" },
+    { name: "gemini-3-pro-image (Higher quality, ~$0.13 per image)", value: "gemini-3-pro-image" },
   ];
 
   const agentImageModel = await select({
     message: "Image generation model:",
     choices: imageModelChoices,
-    default: values.AGENT_IMAGE_MODEL || "gemini-2.5-flash-image",
+    default: values.AGENT_IMAGE_MODEL || "gemini-3.1-flash-lite-image",
   });
   values.AGENT_IMAGE_MODEL = agentImageModel;
 

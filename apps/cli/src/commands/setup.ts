@@ -133,22 +133,21 @@ async function promptEnvValues(existing: EnvConfig): Promise<EnvConfig> {
 
   const promptModelChoices = [
     { name: "gemini-2.5-flash-lite (Fastest, lowest cost)", value: "gemini-2.5-flash-lite" },
-    { name: "gemini-2.5-flash (Balanced speed and quality)", value: "gemini-2.5-flash" },
-    { name: "gemini-2.5-pro (Higher quality)", value: "gemini-2.5-pro" },
-    { name: "gemini-3-pro-preview (Latest, experimental)", value: "gemini-3-pro-preview" },
+    { name: "gemini-3.8-flash (Balanced speed and quality)", value: "gemini-3.8-flash" },
+    { name: "gemini-3.1-pro-preview (Higher quality, preview)", value: "gemini-3.1-pro-preview" },
   ];
 
   const agentPromptModel = await select({
     message: "Agent prompt model (for chat/reasoning):",
     choices: promptModelChoices,
-    default: values.AGENT_PROMPT_MODEL || "gemini-2.5-flash",
+    default: values.AGENT_PROMPT_MODEL || "gemini-3.8-flash",
   });
   values.AGENT_PROMPT_MODEL = agentPromptModel;
 
   const videoUnderstandingModel = await select({
     message: "Video understanding model (for media analysis):",
     choices: promptModelChoices,
-    default: values.VIDEO_UNDERSTANDING_MODEL || "gemini-2.5-flash",
+    default: values.VIDEO_UNDERSTANDING_MODEL || "gemini-2.5-flash-lite",
   });
   values.VIDEO_UNDERSTANDING_MODEL = videoUnderstandingModel;
 

@@ -13,6 +13,7 @@ from google.genai import types
 from loguru import logger
 
 from ..config import Settings
+from .sampling import sampling_options
 from .usage import log_usage_from_response
 
 
@@ -63,8 +64,8 @@ async def _call_gemini(
     mime_type = content_type or "image/jpeg"
     client = genai.Client(api_key=api_key)
     config = types.GenerateContentConfig(
-        temperature=settings.vlm_temperature,
         max_output_tokens=settings.vlm_max_output_tokens,
+        **sampling_options(settings.gemini_model, settings.vlm_temperature),
     )
 
     def _generate() -> Any:

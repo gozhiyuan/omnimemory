@@ -26,8 +26,8 @@ mcp:
   text_capture_enabled: false  # also expose ingest_memory; needs text.capture_enabled
 agent:
   enabled: true
-  prompt_model: gemini-2.5-pro
-  prompt_temperature: 0.4
+  prompt_model: gemini-3.8-flash
+  prompt_temperature: 0.4      # ignored by Gemini 3.5 Flash-Lite, 3.6 and later (not sent)
   image_provider: none         # gemini | none
   image_model: gemini-2.5-flash-image
   image_timeout_seconds: 60
@@ -94,8 +94,8 @@ maps:
   timeout_seconds: 15
 chat:
   provider: gemini                 # gemini | none
-  model: gemini-2.5-flash
-  temperature: 0.7
+  model: gemini-3.8-flash
+  temperature: 0.7                 # ignored by Gemini 3.5 Flash-Lite, 3.6 and later (not sent)
   max_output_tokens: 512
   timeout_seconds: 30
   context_limit: 12

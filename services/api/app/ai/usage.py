@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any, Optional
 from uuid import UUID
 
@@ -18,12 +19,26 @@ from ..db.session import get_sessionmaker
 # prompt tokens where the provider prices them separately; output prices
 # include thinking tokens. Long-prompt tiers (>200k tokens on Pro) are not
 # modeled. Models missing here are reported as unpriced, never guessed.
-PRICING_TABLE_USD_PER_1M = {
+#
+# A model whose price changes on a known date has a list of periods; each
+# applies before its "until" date (UTC), and the last one has none.
+_GEMINI_3_8_FLASH = [
+    {"until": "2027-01-01", "input": 0.75, "output": 3.75},
+    {"input": 1.50, "output": 7.50},
+]
+PRICING_TABLE_USD_PER_1M: dict[str, Any] = {
     "gemini-2.5-flash-lite": {"input": 0.10, "audio_input": 0.30, "output": 0.40},
-    # gemini-2.5-flash and -pro are deprecated; Google bills them at their
-    # replacement models' rates from 2026-12-01.
-    "gemini-2.5-flash": {"input": 0.30, "audio_input": 1.00, "output": 2.50},
-    "gemini-2.5-pro": {"input": 1.25, "output": 10.00},
+    "gemini-3.8-flash": _GEMINI_3_8_FLASH,
+    # Deprecated: from 2026-12-01 Google serves and bills gemini-2.5-flash as
+    # gemini-3.5-flash-lite and gemini-2.5-pro as gemini-3.8-flash.
+    "gemini-2.5-flash": [
+        {"until": "2026-12-01", "input": 0.30, "audio_input": 1.00, "output": 2.50},
+        {"input": 0.30, "output": 2.50},
+    ],
+    "gemini-2.5-pro": [
+        {"until": "2026-12-01", "input": 1.25, "output": 10.00},
+        *_GEMINI_3_8_FLASH,
+    ],
     "gemini-3-flash-preview": {"input": 0.50, "audio_input": 1.00, "output": 3.00},
     "gemini-3.1-flash-lite": {"input": 0.25, "audio_input": 0.50, "output": 1.50},
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
@@ -37,10 +52,23 @@ def _normalize_model(model: str | None) -> str:
     return (model or "").strip()
 
 
+def price_for(model: str, at: datetime | None = None) -> Optional[dict[str, float]]:
+    """The model's per-1M-token prices in effect at ``at`` (default: now)."""
+    entry = PRICING_TABLE_USD_PER_1M.get(_normalize_model(model))
+    if not entry or isinstance(entry, dict):
+        return entry or None
+    day = (at or datetime.now(UTC)).astimezone(UTC).date().isoformat()
+    for period in entry:
+        if "until" not in period or day < period["until"]:
+            return period
+    return None
+
+
 def estimate_cost_usd(
     model: str, prompt_tokens: int, output_tokens: int, *, audio_prompt_tokens: int = 0,
+    at: datetime | None = None,
 ) -> Optional[float]:
-    pricing = PRICING_TABLE_USD_PER_1M.get(_normalize_model(model))
+    pricing = price_for(model, at)
     if not pricing:
         return None
     audio = min(max(audio_prompt_tokens, 0), prompt_tokens)

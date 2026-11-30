@@ -13,6 +13,7 @@ from google.genai import types
 from loguru import logger
 
 from ..config import Settings
+from .sampling import sampling_options
 from .usage import log_usage_from_response
 
 
@@ -70,8 +71,8 @@ async def _generate_content(
 
     client = genai.Client(api_key=api_key)
     config = types.GenerateContentConfig(
-        temperature=temperature,
         max_output_tokens=max_output_tokens,
+        **sampling_options(model, temperature),
     )
 
     if media_bytes is None:

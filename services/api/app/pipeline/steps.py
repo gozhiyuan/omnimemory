@@ -11,6 +11,7 @@ import re
 import tempfile
 from typing import Any, Optional
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from loguru import logger
@@ -35,6 +36,7 @@ from ..user_settings import (
     resolve_language_code,
     resolve_language_label,
     resolve_ocr_language_hints,
+    resolve_timezone_name,
 )
 from ..vectorstore import delete_context_embeddings, upsert_context_embeddings
 from .media_utils import (
@@ -858,6 +860,40 @@ class PerceptualHashStep:
         )
 
 
+_PIXEL_NAME = re.compile(r"^PXL_(\d{8})_(\d{6})(\d{3})?")
+
+
+def _offset_from_pixel_filename(wall_time: datetime, filename: Optional[str]) -> Optional[timedelta]:
+    """UTC offset implied by a Pixel name, which records capture time in UTC.
+
+    Used only when the name and the EXIF wall time differ by a real offset (a
+    multiple of 15 minutes within 14 hours), so a renamed or edited file
+    cannot shift the time.
+    """
+    match = _PIXEL_NAME.match(Path(filename or "").name)
+    if not match:
+        return None
+    try:
+        name_utc = datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+    difference = (wall_time - name_utc).total_seconds()
+    quarter_hours = round(difference / 900) * 900
+    if abs(difference - quarter_hours) > 2 or abs(quarter_hours) > 14 * 3600:
+        return None
+    return timedelta(seconds=quarter_hours)
+
+
+def _localize_wall_time(wall_time: datetime, tz_name: Optional[str]) -> Optional[datetime]:
+    """Read a wall time in the owner's zone, with the offset in effect on that date."""
+    if not tz_name:
+        return None
+    try:
+        return wall_time.replace(tzinfo=ZoneInfo(tz_name)).astimezone(timezone.utc)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
 class EventTimeStep:
     name = "event_time"
     version = "v1"
@@ -893,22 +929,34 @@ class EventTimeStep:
             )
             return
 
+        # A naive EXIF time is local wall-clock time. Without OffsetTimeOriginal,
+        # place it by (best first): the Pixel filename's UTC, the owner's
+        # timezone, then the browser's offset at upload. Reprocessing sends no
+        # browser offset, so the owner's timezone keeps reruns consistent.
         exif_payload = artifacts.get("exif") or {}
         exif_time = parse_iso_datetime(exif_payload.get("event_time_utc"))
-        exif_time_usable = exif_time is not None
+        exif_confidence = 0.9
+        naive_exif_as_utc: Optional[datetime] = None
         if not exif_time:
-            exif_time = parse_exif_datetime(exif_payload.get("datetime_original"))
-            exif_time_usable = exif_time is not None
-        client_offset = config.payload.get("client_tz_offset_minutes")
-        if exif_time and exif_time.tzinfo is None:
-            if isinstance(client_offset, (int, float)):
-                tzinfo = timezone(timedelta(minutes=-int(client_offset)))
-                exif_time = exif_time.replace(tzinfo=tzinfo).astimezone(timezone.utc)
-                exif_time_usable = True
-            elif item.provider == "upload":
-                exif_time_usable = True
-            else:
-                exif_time_usable = False
+            wall_time = parse_exif_datetime(exif_payload.get("datetime_original"))
+            client_offset = config.payload.get("client_tz_offset_minutes")
+            # Synced providers (Google Photos) send their own UTC capture time,
+            # which is right even when the phone was away from home.
+            if wall_time and (item.provider == "upload" or not item.captured_at):
+                pixel_offset = _offset_from_pixel_filename(wall_time, item.original_filename)
+                owner_time = _localize_wall_time(wall_time, resolve_timezone_name(config.user_settings))
+                if pixel_offset is not None:
+                    exif_time = (wall_time - pixel_offset).replace(tzinfo=timezone.utc)
+                    exif_confidence = 0.85
+                elif owner_time:
+                    exif_time = owner_time
+                    exif_confidence = 0.8
+                elif isinstance(client_offset, (int, float)):
+                    tzinfo = timezone(timedelta(minutes=-int(client_offset)))
+                    exif_time = wall_time.replace(tzinfo=tzinfo).astimezone(timezone.utc)
+                    exif_confidence = 0.75
+                elif item.provider == "upload":
+                    naive_exif_as_utc = wall_time.replace(tzinfo=timezone.utc)
         media_metadata = artifacts.get("media_metadata") or {}
         media_time = None
         if isinstance(media_metadata, dict):
@@ -921,10 +969,10 @@ class EventTimeStep:
             event_time = override_time
             source = "manual"
             confidence = 0.95
-        elif exif_time and exif_time_usable:
+        elif exif_time:
             event_time = exif_time
             source = "exif"
-            confidence = 0.9 if exif_payload.get("event_time_utc") else 0.75
+            confidence = exif_confidence
         elif media_time:
             event_time = media_time
             source = "metadata"
@@ -937,6 +985,11 @@ class EventTimeStep:
             else:
                 source = "client"
                 confidence = 0.7
+        elif naive_exif_as_utc:
+            # Last resort: no zone is known, so the wall time may be hours off.
+            event_time = naive_exif_as_utc
+            source = "exif"
+            confidence = 0.5
         else:
             event_time = item.created_at or config.now
             source = "server"

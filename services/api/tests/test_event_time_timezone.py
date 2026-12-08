@@ -26,13 +26,17 @@ async def _run_event_time(
     datetime_original: str,
     filename: str,
     payload: dict | None = None,
-) -> datetime:
+    timezone_name: str | None = "America/Los_Angeles",
+    captured_at: datetime | None = None,
+    full: bool = False,
+    provider: str = "upload",
+):
     item = SimpleNamespace(
         id=uuid4(),
-        provider="upload",
+        provider=provider,
         item_type="photo",
         original_filename=filename,
-        captured_at=None,
+        captured_at=captured_at,
         created_at=datetime(2026, 12, 8, 2, 48, 50, tzinfo=timezone.utc),
         event_time_utc=None,
         event_time_source=None,
@@ -53,10 +57,10 @@ async def _run_event_time(
         settings=None,
         payload=payload or {},
         now=datetime(2026, 12, 8, 2, 55, 15, tzinfo=timezone.utc),
-        user_settings={"preferences": {"timezone": "America/Los_Angeles"}},
+        user_settings={"preferences": {"timezone": timezone_name}} if timezone_name else {},
     )
     await EventTimeStep().run(item, artifacts, config)
-    return item.event_time_utc
+    return item if full else item.event_time_utc
 
 
 async def test_naive_exif_with_client_offset_is_converted_to_utc():
@@ -102,3 +106,63 @@ async def test_pixel_filename_utc_beats_home_timezone_for_travel_photo():
     )
 
     assert result.replace(microsecond=0) == EXPECTED_UTC
+
+
+async def test_pixel_name_that_disagrees_with_exif_is_ignored():
+    """A renamed or edited file whose name is not a whole offset away falls back to the zone."""
+    result = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="PXL_20261207_065012000.jpg",
+    )
+
+    assert result == EXPECTED_UTC
+
+
+async def test_client_offset_is_used_when_the_owner_has_no_timezone():
+    result = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="photo.jpg",
+        payload={"client_tz_offset_minutes": 480},
+        timezone_name=None,
+    )
+
+    assert result == EXPECTED_UTC
+
+
+async def test_file_time_beats_naive_exif_read_as_utc():
+    file_time = datetime(2026, 12, 7, 6, 39, 50, tzinfo=timezone.utc)
+    item = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="photo.jpg",
+        timezone_name=None,
+        captured_at=file_time,
+        full=True,
+    )
+
+    assert (item.event_time_utc, item.event_time_source) == (file_time, "client")
+
+
+async def test_naive_exif_with_no_zone_is_a_low_confidence_last_resort():
+    item = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="photo.jpg",
+        timezone_name=None,
+        full=True,
+    )
+
+    assert item.event_time_utc == datetime(2026, 12, 6, 22, 39, 47, tzinfo=timezone.utc)
+    assert (item.event_time_source, item.event_time_confidence) == ("exif", 0.5)
+
+
+async def test_synced_provider_capture_time_beats_home_timezone():
+    """Google Photos reports UTC capture time; a Tokyo photo must not be read as Los Angeles."""
+    provider_time = datetime(2026, 12, 7, 6, 39, 47, tzinfo=timezone.utc)
+    item = await _run_event_time(
+        datetime_original="2026:12:07 15:39:47",
+        filename="IMG_0001.jpg",
+        provider="google_photos",
+        captured_at=provider_time,
+        full=True,
+    )
+
+    assert (item.event_time_utc, item.event_time_source) == (provider_time, "provider")

@@ -224,6 +224,7 @@ export const TRANSLATIONS: Record<Language, TranslationTable> = {
     'Personalization': '个性化',
     'Personalize your OmniMemory experience. Changes here apply to your account.': '个性化你的 OmniMemory 体验，这些更改将应用到你的账户。',
     'Audio files': '音频文件',
+    'Could not read {names}. Save it to Downloads with the Files app, then choose it from there.': '无法读取 {names}。请先用“文件”应用把它保存到“下载”，再从那里选择。',
     'Or drag and drop files here': '或将文件拖到这里',
     'Photo': '照片',
     'Photos and videos': '照片和视频',

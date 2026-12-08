@@ -121,25 +121,47 @@ export const UploadManager: React.FC = () => {
     e.stopPropagation();
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFiles(e.dataTransfer.files);
+      void handleFiles(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
     if (e.target.files && e.target.files.length > 0) {
-      handleFiles(e.target.files);
+      void handleFiles(Array.from(e.target.files));
     }
     // Let the same file be chosen again, for example to resume it after a reload.
     e.target.value = '';
   };
 
-  const handleFiles = (fileList: FileList) => {
-    const newFiles = Array.from(fileList);
-    setFiles(prev => [...prev, ...newFiles]);
+  // Android hands over files from other apps (Recorder, Drive, Files) as references
+  // that can stop being readable before Start Processing, so copy smaller files
+  // into memory now. Larger ones, mostly gallery videos, stay as references.
+  const COPY_ON_SELECT_MAX_BYTES = 64 * 1024 * 1024;
+  const handleFiles = async (selected: File[]) => {
     setSuccess(false);
     setError(null);
     setUploadedCount(0);
+    const readable: File[] = [];
+    const unreadable: string[] = [];
+    for (const file of selected) {
+      if (file.size > COPY_ON_SELECT_MAX_BYTES) {
+        readable.push(file);
+        continue;
+      }
+      try {
+        const data = await file.arrayBuffer();
+        readable.push(new File([data], file.name, { type: file.type, lastModified: file.lastModified }));
+      } catch {
+        unreadable.push(file.name);
+      }
+    }
+    setFiles(prev => [...prev, ...readable]);
+    if (unreadable.length > 0) {
+      setError(t('Could not read {names}. Save it to Downloads with the Files app, then choose it from there.', {
+        names: unreadable.join(', '),
+      }));
+    }
   };
 
   const removeFile = (index: number) => {

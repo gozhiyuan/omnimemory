@@ -38,3 +38,25 @@ test('the audio picker accepts audio only, so Android opens its file browser', a
   await expect(page.getByLabel('Photos and videos')).toHaveAttribute('accept', 'image/*,video/*');
   await expect(page.getByLabel('Audio files')).toHaveAttribute('accept', 'audio/*');
 });
+
+test('a file Android will not let the page read is named at selection, not at upload', async ({ page }) => {
+  // Reproduce Chrome's NotReadableError for a file shared from another app.
+  await page.addInitScript(() => {
+    const original = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      if (this instanceof File && this.name === 'recorder.m4a') {
+        return Promise.reject(new DOMException('The requested file could not be read', 'NotReadableError'));
+      }
+      return original.call(this);
+    };
+  });
+  await page.route(`${API}/**`, respond);
+  await page.goto('/?view=upload');
+  await page.getByLabel('Audio files').setInputFiles([
+    { name: 'recorder.m4a', mimeType: 'audio/mp4', buffer: Buffer.from('a') },
+    { name: 'note.m4a', mimeType: 'audio/mp4', buffer: Buffer.from('b') },
+  ]);
+  await expect(page.getByText(/Could not read recorder\.m4a/)).toBeVisible();
+  await expect(page.getByText('note.m4a')).toBeVisible();
+  await expect(page.getByText('recorder.m4a', { exact: true })).toHaveCount(0);
+});

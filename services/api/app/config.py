@@ -284,7 +284,6 @@ class Settings(BaseSettings):
             "openai_api_key",
             "google_photos_client_id",
             "google_photos_client_secret",
-            "ocr_language_hints_raw",
             "maps_google_api_key",
             "oidc_issuer_url",
             "oidc_jwks_url",

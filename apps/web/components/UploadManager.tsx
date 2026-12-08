@@ -492,8 +492,9 @@ export const UploadManager: React.FC = () => {
             <div className="p-4 bg-white rounded-full shadow-sm mb-4 pointer-events-none">
               <UploadCloud className={`w-8 h-8 ${dragActive ? 'text-primary-600' : 'text-slate-400'}`} />
             </div>
-            {/* Separate pickers: Android and iOS open the photo library only when
-                accept lists nothing but images and videos. */}
+            {/* Separate pickers: Android Chrome opens the photo library only when
+                accept lists nothing but images and videos, and its file browser
+                only when accept is audio alone. Mixing them leaves just the camera. */}
             <div className="flex w-full max-w-sm flex-col gap-2 sm:flex-row">
               <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700 focus-within:ring-2 focus-within:ring-primary-300">
                 <FileImage className="h-4 w-4" aria-hidden="true" />
@@ -508,13 +509,13 @@ export const UploadManager: React.FC = () => {
               </label>
               <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-within:ring-2 focus-within:ring-primary-300">
                 <Mic className="h-4 w-4" aria-hidden="true" />
-                {t('Audio and other files')}
+                {t('Audio files')}
                 <input
                   type="file"
                   multiple
                   className="sr-only"
                   onChange={handleChange}
-                  accept="audio/*,image/*,video/*"
+                  accept="audio/*"
                 />
               </label>
             </div>

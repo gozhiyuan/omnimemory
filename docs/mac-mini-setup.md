@@ -19,7 +19,7 @@ The examples use an Apple Silicon Mac, Docker Desktop, private Tailscale Serve, 
    tailscale status
    ```
 
-   Expect `arm64`, Python 3.11 or newer, a responsive Docker engine with Compose v2, and the Mac connected to your tailnet. Install [Python for macOS](https://www.python.org/downloads/macos/) if the installed version is older.
+   Expect `arm64`, Python 3.11 or newer, a responsive Docker engine with Compose v2, and the Mac connected to your tailnet. Install [Python for macOS](https://www.python.org/downloads/macos/) if the installed version is older. The host Python only runs the setup helper scripts, and the app runs in Docker. If you also install the API on the Mac with `uv sync`, use `uv sync --python 3.11`, because `pillow-heif` can fail to build on newer Python releases such as 3.14.
 4. Clone into a new directory. If you already have a checkout, this keeps the test configuration and media separate.
 
    ```bash
@@ -145,7 +145,7 @@ If you already have a reachable Authentik or another compatible OIDC server, cre
    | `OIDC_CLIENT_ID`, `OIDC_AUDIENCE` | The Authentik client ID for both in this example |
    | `OIDC_AUTH_URL`, `OIDC_TOKEN_URL`, `OIDC_LOGOUT_URL` | Discovery's `authorization_endpoint`, `token_endpoint`, and `end_session_endpoint`. Leave logout URL empty if the provider has no compatible endpoint. |
    | `OMNI_CONFIG_FILE` | `./omnimemory.yaml` |
-   | `OMNI_BACKUP_DIRECTORY` | Empty for the first synthetic test, or an existing directory on a separate backup disk for real data |
+   | `OMNI_BACKUP_DIRECTORY` | For the first synthetic test, leave the template's placeholder path. Only the backup command reads it, and the stack starts without it. For real data, use an existing directory on a separate backup disk. |
    | `GEMINI_API_KEY` | Your dedicated Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Keep the other provider keys empty for the first test. |
 
 4. In `omnimemory.yaml`, edit the existing sections in place. Enable the browser's private text capture for the fixture and enable read-only MCP.
@@ -244,7 +244,7 @@ omni_compose exec -T api /app/.venv/bin/python -m app.scripts.ai_eval --max-usd 
 | Serve returns a gateway error | Check `omni_compose ps -a`, then `omni_compose logs --tail=60 gateway api migrate storage-init`. Check the mapping in `tailscale serve status`. |
 | Phone cannot open the app URL | Verify the phone is connected to the same tailnet and can reach the app HTTPS port. Verify the identity provider's `:8443` port separately. |
 | Login loops or API returns 401 | Compare the actual app redirect and issuer with Authentik's settings and discovery. Check the client ID, JWT audience, and public RSA key. Rebuild with `home_up.py` after changing browser OIDC values. |
-| Sign-in returns 409 after migration | Use the explicit identity binding and data claim process on the copied library. Keep the legacy review setting in place until those accounts are reviewed. |
+| Sign-in returns 409 after migration | Use the explicit identity binding and data claim process on the copied library. Leave `OIDC_LEGACY_REVIEW_COMPLETE` unset (it defaults to `false`) until every existing account is bound. Set it to `true` in `.env.home` only after that review, because it then allows new sign-ups alongside unbound legacy accounts. |
 | Upload queues and then stalls | Open **Processing** for the error, then `omni_compose logs --tail=60 worker beat`. Check the Gemini key, model access, budget, and timeline date. |
 | Codex cannot list tools | Verify the endpoint ends in `/api/mcp/`, the stack was restarted after enabling MCP, and Codex was launched with the key in its process environment. |
 

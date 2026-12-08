@@ -591,10 +591,14 @@ class ExifStep:
                 return float(value[0]) / float(value[1])
             return float(value)
 
-        def _convert_to_degrees(value) -> float:
-            degrees = _rational_to_float(value[0])
-            minutes = _rational_to_float(value[1])
-            seconds = _rational_to_float(value[2])
+        def _convert_to_degrees(value) -> float | None:
+            # Phones write 0/0 when no fix is available; that means unknown, not 0 degrees.
+            try:
+                degrees = _rational_to_float(value[0])
+                minutes = _rational_to_float(value[1])
+                seconds = _rational_to_float(value[2])
+            except (ZeroDivisionError, TypeError, ValueError, IndexError):
+                return None
             return degrees + (minutes / 60.0) + (seconds / 3600.0)
 
         def _parse_offset(offset: str | None) -> int | None:
@@ -656,11 +660,14 @@ class ExifStep:
             lon_val = gps_tags.get("GPSLongitude")
             if lat_ref and lat_val and lon_ref and lon_val:
                 lat = _convert_to_degrees(lat_val)
-                if str(lat_ref).upper().startswith("S"):
-                    lat = -lat
                 lng = _convert_to_degrees(lon_val)
-                if str(lon_ref).upper().startswith("W"):
-                    lng = -lng
+                if lat is None or lng is None:
+                    lat = lng = None
+                else:
+                    if str(lat_ref).upper().startswith("S"):
+                        lat = -lat
+                    if str(lon_ref).upper().startswith("W"):
+                        lng = -lng
             altitude = gps_tags.get("GPSAltitude")
             if altitude is not None:
                 try:

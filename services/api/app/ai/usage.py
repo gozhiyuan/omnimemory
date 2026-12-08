@@ -26,6 +26,7 @@ PRICING_TABLE_USD_PER_1M = {
     "gemini-2.5-pro": {"input": 1.25, "output": 10.00},
     "gemini-3-flash-preview": {"input": 0.50, "audio_input": 1.00, "output": 3.00},
     "gemini-3.1-flash-lite": {"input": 0.25, "audio_input": 0.50, "output": 1.50},
+    "gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00},
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
     "gemini-embedding-001": {"input": 0.15, "output": 0.00},
     "text-embedding-3-small": {"input": 0.02, "output": 0.00},

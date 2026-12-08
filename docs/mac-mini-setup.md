@@ -158,7 +158,7 @@ If you already have a reachable Authentik or another compatible OIDC server, cre
      text_capture_enabled: false
    ```
 
-   Keep the checked-out Gemini model settings if your project can call them. If a new project cannot access the default Gemini 2.5 media model, try `gemini-3.1-flash-lite` in `gemini.model`, `video.understanding_model`, and `audio.understanding_model`. This model accepts image, video, and audio. Keep the embedding profile unchanged for an existing index. Use the paid fixture evaluation below to verify the model and key combination before using personal media. [Gemini model capabilities](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) · [Embedding profile migration](embedding-profiles.md)
+   The template uses `gemini-3.5-flash-lite` for photos, video, audio, and chat. Google no longer serves the Gemini 2.5 text models (`gemini-2.5-flash-lite`, `-flash`, `-pro`) to new API users: they still appear in the model list, but requests return `404 ... no longer available to new users`. If you copied an older `omnimemory.yaml`, replace those names. Pick models listed in `services/api/app/ai/usage.py`, because unlisted models count as unpriced against the AI budget. Keep the embedding profile unchanged for an existing index. Use the paid fixture evaluation below to verify the model and key combination before using personal media. [Gemini models](https://ai.google.dev/gemini-api/docs/models) · [Embedding profile migration](embedding-profiles.md)
 
 ## 5. Start OmniMemory and check the services
 

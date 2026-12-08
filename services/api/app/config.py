@@ -123,7 +123,7 @@ class Settings(BaseSettings):
     # VLM settings
     vlm_provider: Literal["gemini", "none"] = "gemini"
     gemini_api_key: Optional[str] = None
-    gemini_model: str = "gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
     vlm_temperature: float = 0.2
     vlm_max_output_tokens: int = 2048
     vlm_timeout_seconds: int = 30
@@ -134,14 +134,14 @@ class Settings(BaseSettings):
 
     # Video/audio understanding settings
     video_understanding_provider: Literal["gemini", "none"] = "gemini"
-    video_understanding_model: str = "gemini-2.5-flash-lite"
+    video_understanding_model: str = "gemini-3.5-flash-lite"
     video_understanding_temperature: float = 0.2
     video_understanding_timeout_seconds: int = 60
     video_understanding_max_bytes: int = Field(default=19_000_000, ge=1)
     video_understanding_max_duration_sec: int = Field(default=20 * 60, ge=1)
 
     audio_understanding_provider: Literal["gemini", "none"] = "gemini"
-    audio_understanding_model: str = "gemini-2.5-flash-lite"
+    audio_understanding_model: str = "gemini-3.5-flash-lite"
     audio_understanding_temperature: float = 0.2
     audio_understanding_timeout_seconds: int = 60
     audio_understanding_max_bytes: int = Field(default=19_000_000, ge=1)
@@ -153,7 +153,7 @@ class Settings(BaseSettings):
 
     # Chat/RAG settings
     chat_provider: Literal["gemini", "none"] = "gemini"
-    chat_model: str = "gemini-2.5-flash"
+    chat_model: str = "gemini-3.5-flash-lite"
     chat_temperature: float = 0.7
     chat_max_output_tokens: int = Field(default=512, ge=64)
     chat_timeout_seconds: int = 30
@@ -178,7 +178,7 @@ class Settings(BaseSettings):
 
     # Agent settings
     agent_enabled: bool = True
-    agent_prompt_model: str = "gemini-2.5-pro"
+    agent_prompt_model: str = "gemini-3.1-pro-preview"
     agent_prompt_temperature: float = 0.4
     agent_image_provider: Literal["gemini", "none"] = "none"
     agent_image_model: str = "gemini-2.5-flash-image"

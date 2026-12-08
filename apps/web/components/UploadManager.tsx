@@ -489,18 +489,37 @@ export const UploadManager: React.FC = () => {
             onDragOver={handleDrag}
             onDrop={handleDrop}
           >
-            <input 
-              type="file" 
-              multiple 
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              onChange={handleChange}
-              accept="image/*,video/*,audio/*"
-            />
             <div className="p-4 bg-white rounded-full shadow-sm mb-4 pointer-events-none">
               <UploadCloud className={`w-8 h-8 ${dragActive ? 'text-primary-600' : 'text-slate-400'}`} />
             </div>
-            <p className="text-sm font-medium text-slate-900 pointer-events-none">
-              {t('Click to upload or drag and drop')}
+            {/* Separate pickers: Android and iOS open the photo library only when
+                accept lists nothing but images and videos. */}
+            <div className="flex w-full max-w-sm flex-col gap-2 sm:flex-row">
+              <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700 focus-within:ring-2 focus-within:ring-primary-300">
+                <FileImage className="h-4 w-4" aria-hidden="true" />
+                {t('Photos and videos')}
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  onChange={handleChange}
+                  accept="image/*,video/*"
+                />
+              </label>
+              <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-within:ring-2 focus-within:ring-primary-300">
+                <Mic className="h-4 w-4" aria-hidden="true" />
+                {t('Audio and other files')}
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  onChange={handleChange}
+                  accept="audio/*,image/*,video/*"
+                />
+              </label>
+            </div>
+            <p className="text-sm text-slate-500 mt-3 pointer-events-none">
+              {t('Or drag and drop files here')}
             </p>
             <p className="text-xs text-slate-500 mt-2 max-w-xs pointer-events-none">
               {t('Supported: JPG, PNG, MP4, MOV, MP3, WAV (Max 5GB per batch)')}

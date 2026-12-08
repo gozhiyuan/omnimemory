@@ -98,14 +98,14 @@ If you already have a reachable Authentik or another compatible OIDC server, cre
    | Scope mappings | `openid`, `profile`, `email`, `offline_access`. Enable authorization code and refresh token if the form exposes grant choices. |
    | Issuer mode | Use the per-provider issuer so discovery includes `/application/o/omnimemory-home-test/`. |
 
-3. In **Directory → Users**, create two active, ordinary test users and set passwords. Use separate users for the Pixel and the second account. Under **Directory → Groups**, put them in a test group. In the OmniMemory application’s **Policy / Group / User Bindings**, bind the group to the application. Use the two ordinary accounts to test OmniMemory.
+3. In **Directory → Users**, create two active, ordinary test users and set passwords. Use separate users for the Pixel and the second account. Under **Directory → Groups**, put them in a test group. In the OmniMemory application’s **Policy / Group / User Bindings**, bind the group to the application. Use the two ordinary accounts to test OmniMemory. Authentik's default email scope sends `email_verified=false`, so OmniMemory stores no email for these users. Sign-in still works, because accounts are keyed on the token's issuer and subject.
 4. Open the discovery URL below with your real Authentik hostname and port. Copy the endpoint values rather than inferring them from a URL you used during bootstrap.
 
    ```bash
    curl -fsS 'https://memory-mac.example-tailnet.ts.net:8443/application/o/omnimemory-home-test/.well-known/openid-configuration' | python3 -m json.tool
    ```
 
-   Confirm that `issuer`, `authorization_endpoint`, `token_endpoint`, and `jwks_uri` use the expected HTTPS origin. Open `jwks_uri` and check that the `keys` list contains a public RSA key. If the server has a registered post-logout redirect setting, register the same app URL with its trailing slash. [Create an Authentik provider](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/create-oauth2-provider/) · [Application group bindings](https://docs.goauthentik.io/add-secure-apps/applications/manage_apps)
+   Confirm that `issuer`, `authorization_endpoint`, `token_endpoint`, and `jwks_uri` use the expected HTTPS origin. Open `jwks_uri` and check that the `keys` list contains a public RSA key. For sign-out, register the same app URL with its trailing slash as a post-logout redirect. Authentik 2026.11 has no separate post-logout field, so add a second **Redirect URI** entry with the same URL and set its type to **Logout**. [Create an Authentik provider](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/create-oauth2-provider/) · [Application group bindings](https://docs.goauthentik.io/add-secure-apps/applications/manage_apps)
 
 ## 4. Create the media directory and configuration
 

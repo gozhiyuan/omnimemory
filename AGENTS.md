@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file is the single source of instructions for AI coding agents (Claude Code, Codex and others) working in this repository. `CLAUDE.md` only imports it.
 
 ## Project Overview
 
@@ -9,6 +9,11 @@ OmniMemory/Lifelog MVP is a personal memory AI system with:
 - **React + Vite frontend** (Node.js 20+) with Dashboard, Timeline, Chat, and Ingest views
 - **ESP32 firmware** (PlatformIO) for hardware device capture (photos + audio)
 - **Infrastructure**: Postgres, Redis, Qdrant (vector DB), optional Supabase storage
+
+## Workflow and Data Rules
+
+- Branch from `develop` and open pull requests against `develop`, not `main`.
+- Never put real personal data or secrets (keys, tokens, `.env` contents, real photos, audio, transcripts, names, addresses) in fixtures, logs, test output, commit messages or PRs. Use synthetic data and redact anything copied from a real run.
 
 ## Common Commands
 

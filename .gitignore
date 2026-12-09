@@ -23,7 +23,8 @@ dist/
 node_modules/
 fixtures/
 
-# uv / pip caches
+# Dependency caches
+/apps/web/.npm/
 .uv/
 pip-wheel-metadata/
 

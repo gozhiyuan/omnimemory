@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { UploadCloud, CheckCircle2, FileImage, X, AlertCircle, ChevronDown, FileText, Mic, Play, Video } from 'lucide-react';
 import { apiGet, apiPost, apiPostQuiet } from '../services/api';
 import { MultipartUnsupported, UploadPaused, UploadProgress, uploadResumable, withRetry } from '../services/resumableUpload';
@@ -35,6 +35,7 @@ export const UploadManager: React.FC = () => {
   const [batchTotal, setBatchTotal] = useState(0);
   const [progress, setProgress] = useState<Record<string, UploadProgress>>({});
   const [paused, setPaused] = useState(false);
+  const [pendingReads, setPendingReads] = useState(0);
   const [googleStatus, setGoogleStatus] = useState<GooglePhotosStatus | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
@@ -135,42 +136,81 @@ export const UploadManager: React.FC = () => {
   };
 
   // Android hands over files from other apps (Recorder, Drive, Files) as references
-  // that can stop being readable before Start Processing, so copy smaller files
-  // into memory now. Larger ones, mostly gallery videos, stay as references.
+  // that can stop being readable before Start Processing, so copy files into memory
+  // when chosen: up to 64 MB each and 128 MB in total across the list. Files past
+  // either limit, mostly gallery videos, stay as references.
   const COPY_ON_SELECT_MAX_BYTES = 64 * 1024 * 1024;
+  const COPY_TOTAL_MAX_BYTES = 128 * 1024 * 1024;
+  const copiedFiles = useRef(new Map<File, number>());
+  const copiedBytes = useRef(0);
+  // Clear bumps this, so reads still in progress cannot add files back.
+  const selectionGeneration = useRef(0);
+  const readsInProgress = useRef(0);
+
+  const releaseCopy = (file: File) => {
+    const size = copiedFiles.current.get(file);
+    if (size === undefined) return;
+    copiedFiles.current.delete(file);
+    copiedBytes.current -= size;
+  };
+
   const handleFiles = async (selected: File[]) => {
+    const generation = selectionGeneration.current;
     setSuccess(false);
     setError(null);
     setUploadedCount(0);
+    readsInProgress.current += 1;
+    setPendingReads(readsInProgress.current);
     const readable: File[] = [];
     const unreadable: string[] = [];
-    for (const file of selected) {
-      if (file.size > COPY_ON_SELECT_MAX_BYTES) {
-        readable.push(file);
-        continue;
+    try {
+      for (const file of selected) {
+        if (file.size > COPY_ON_SELECT_MAX_BYTES || copiedBytes.current + file.size > COPY_TOTAL_MAX_BYTES) {
+          readable.push(file);
+          continue;
+        }
+        copiedBytes.current += file.size; // reserved before the read, for concurrent selections
+        let copy: File | null = null;
+        try {
+          const data = await file.arrayBuffer();
+          copy = new File([data], file.name, { type: file.type, lastModified: file.lastModified });
+        } catch {
+          unreadable.push(file.name);
+        }
+        if (generation !== selectionGeneration.current) return; // cleared; Clear reset the totals
+        if (copy) {
+          copiedFiles.current.set(copy, file.size);
+          readable.push(copy);
+        } else {
+          copiedBytes.current -= file.size;
+        }
       }
-      try {
-        const data = await file.arrayBuffer();
-        readable.push(new File([data], file.name, { type: file.type, lastModified: file.lastModified }));
-      } catch {
-        unreadable.push(file.name);
+      setFiles(prev => [...prev, ...readable]);
+      if (unreadable.length > 0) {
+        setError(t('Could not read {names}. Save it to Downloads with the Files app, then choose it from there.', {
+          names: unreadable.join(', '),
+        }));
       }
-    }
-    setFiles(prev => [...prev, ...readable]);
-    if (unreadable.length > 0) {
-      setError(t('Could not read {names}. Save it to Downloads with the Files app, then choose it from there.', {
-        names: unreadable.join(', '),
-      }));
+    } finally {
+      readsInProgress.current -= 1;
+      setPendingReads(readsInProgress.current);
     }
   };
 
   const removeFile = (index: number) => {
-    setFiles(prev => prev.filter((_, i) => i !== index));
+    setFiles(prev => {
+      const removed = prev[index];
+      if (removed) releaseCopy(removed);
+      return prev.filter((_, i) => i !== index);
+    });
     setSuccess(false);
     setPaused(false);
   };
 
   const clearFiles = () => {
+    selectionGeneration.current += 1;
+    copiedFiles.current.clear();
+    copiedBytes.current = 0;
     setFiles([]);
     setProgress({});
     setPaused(false);
@@ -239,7 +279,7 @@ export const UploadManager: React.FC = () => {
   };
 
   const handleUpload = async () => {
-    if (files.length === 0) return;
+    if (files.length === 0 || readsInProgress.current > 0) return;
     const batch = [...files];
     setUploading(true);
     setError(null);
@@ -250,8 +290,17 @@ export const UploadManager: React.FC = () => {
 
     try {
       for (const file of batch) {
-        await uploadOne(file);
+        try {
+          await uploadOne(file);
+        } catch (err) {
+          // A file kept as a reference can stop being readable after it was chosen.
+          if (err instanceof DOMException && err.name === 'NotReadableError') {
+            throw new Error(t('{name} can no longer be read. Remove it and choose it again, or save it to Downloads first.', { name: file.name }));
+          }
+          throw err;
+        }
         // Finished files leave the list, so Resume continues with the rest.
+        releaseCopy(file);
         setFiles((prev) => prev.filter((candidate) => candidate !== file));
         setUploadedCount((count) => count + 1);
       }
@@ -606,7 +655,7 @@ export const UploadManager: React.FC = () => {
               </div>
               <button 
                 onClick={handleUpload}
-                disabled={uploading}
+                disabled={uploading || pendingReads > 0}
                 className="w-full mt-4 bg-primary-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 flex items-center justify-center"
               >
                 {uploading ? (
@@ -620,7 +669,7 @@ export const UploadManager: React.FC = () => {
                       total: batchTotal,
                     })}
                   </>
-                ) : paused ? t('Resume upload') : t('Start Processing')}
+                ) : pendingReads > 0 ? t('Preparing files…') : paused ? t('Resume upload') : t('Start Processing')}
               </button>
             </div>
           )}

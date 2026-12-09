@@ -874,6 +874,17 @@ def _pixel_filename_utc(filename: Optional[str]) -> Optional[datetime]:
         return None
 
 
+_EXPLICIT_ZONE = re.compile(r"(Z|[+-]\d{2}:?\d{2})$")
+
+
+def _explicit_zone_time(value: object) -> Optional[datetime]:
+    """A timestamp that states its own zone, as UTC; None if the zone would be assumed."""
+    if not isinstance(value, str) or not _EXPLICIT_ZONE.search(value.strip()):
+        return None
+    parsed = parse_iso_datetime(value.strip())
+    return parsed.astimezone(timezone.utc) if parsed else None
+
+
 def _offset_from_evidence(wall_time: datetime, evidence: list[datetime]) -> Optional[timedelta]:
     """UTC offset implied by the first independent UTC time that matches the wall time.
 
@@ -965,7 +976,7 @@ class EventTimeStep:
 
         # A naive EXIF time is local wall-clock time. Without OffsetTimeOriginal,
         # place it by (best first): an independent UTC time a whole offset away
-        # (Pixel filename, container or item capture time), the owner's
+        # (Pixel filename, or a container time with an explicit zone), the owner's
         # timezone, then the browser's offset at upload. Reprocessing sends no
         # browser offset, so the owner's timezone keeps reruns consistent.
         exif_payload = artifacts.get("exif") or {}
@@ -978,9 +989,17 @@ class EventTimeStep:
             # Synced providers (Google Photos) send their own UTC capture time,
             # which is right even when the phone was away from home.
             if wall_time and (item.provider == "upload" or not item.captured_at):
+                # Only capture evidence written independently of this upload, in a
+                # known zone, may set an exact offset or settle a DST reading: the
+                # Pixel camera's UTC filename and a container time that states its
+                # zone. The client's file time and times assumed UTC while parsing
+                # stay ordinary lower-confidence fallbacks below.
                 evidence = [
-                    ensure_tz_aware(value).astimezone(timezone.utc)
-                    for value in (_pixel_filename_utc(item.original_filename), media_time, item.captured_at)
+                    value
+                    for value in (
+                        _pixel_filename_utc(item.original_filename),
+                        _explicit_zone_time(media_metadata.get("captured_at") if isinstance(media_metadata, dict) else None),
+                    )
                     if value
                 ]
                 evidence_offset = _offset_from_evidence(wall_time, evidence)

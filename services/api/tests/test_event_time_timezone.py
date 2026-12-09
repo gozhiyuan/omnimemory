@@ -202,7 +202,8 @@ async def test_skipped_spring_forward_time_uses_offset_before_the_change():
     assert item.event_time_confidence == 0.6
 
 
-async def test_skipped_spring_forward_time_follows_independent_utc_evidence():
+async def test_skipped_spring_forward_time_is_not_settled_by_a_client_file_time():
+    """The browser's file time is a client claim, so it cannot raise a DST guess to 0.8."""
     item = await _run_event_time(
         datetime_original="2026:03:08 02:30:00",
         filename="photo.jpg",
@@ -210,8 +211,20 @@ async def test_skipped_spring_forward_time_follows_independent_utc_evidence():
         full=True,
     )
 
-    assert item.event_time_utc == datetime(2026, 3, 8, 9, 30, tzinfo=timezone.utc)
-    assert item.event_time_confidence == 0.8
+    assert item.event_time_utc == datetime(2026, 3, 8, 10, 30, tzinfo=timezone.utc)
+    assert item.event_time_confidence == 0.6
+
+
+async def test_repeated_fall_back_time_corroborated_by_pixel_name_takes_its_offset():
+    """The Pixel name records 09:30:00Z, so the 01:30 photo is the second (PST) one."""
+    item = await _run_event_time(
+        datetime_original="2026:11:01 01:30:00",
+        filename="PXL_20261101_093000123.jpg",
+        full=True,
+    )
+
+    assert item.event_time_utc == datetime(2026, 11, 1, 9, 30, tzinfo=timezone.utc)
+    assert item.event_time_confidence == 0.85
 
 
 async def test_evidence_far_from_both_readings_is_ignored():
@@ -245,6 +258,33 @@ async def test_nearby_but_inexact_file_time_does_not_set_the_offset():
         datetime_original="2026:12:06 22:39:47",
         filename="photo.jpg",
         captured_at=datetime(2026, 12, 7, 6, 45, 3, tzinfo=timezone.utc),
+        full=True,
+    )
+
+    assert item.event_time_utc == EXPECTED_UTC
+    assert item.event_time_confidence == 0.8
+
+
+
+async def test_aligned_client_file_time_does_not_override_owner_zone():
+    """A client time exactly five hours from the wall time (New York) is a claim, not evidence."""
+    item = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="photo.jpg",
+        captured_at=datetime(2026, 12, 7, 3, 39, 47, tzinfo=timezone.utc),
+        full=True,
+    )
+
+    assert item.event_time_utc == EXPECTED_UTC
+    assert item.event_time_confidence == 0.8
+
+
+async def test_container_time_without_a_zone_is_not_evidence():
+    """A naive container time only becomes UTC by assumption while parsing."""
+    item = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="photo.jpg",
+        media_captured_at="2026-12-07T03:39:47",
         full=True,
     )
 

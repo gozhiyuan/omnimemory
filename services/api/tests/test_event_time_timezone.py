@@ -30,6 +30,7 @@ async def _run_event_time(
     captured_at: datetime | None = None,
     full: bool = False,
     provider: str = "upload",
+    media_captured_at: str | None = None,
 ):
     item = SimpleNamespace(
         id=uuid4(),
@@ -43,6 +44,8 @@ async def _run_event_time(
         event_time_confidence=None,
     )
     artifacts = PipelineArtifacts(_ArtifactStore())
+    if media_captured_at:
+        artifacts.set("media_metadata", {"captured_at": media_captured_at})
     artifacts.set(
         "exif",
         {
@@ -166,3 +169,58 @@ async def test_synced_provider_capture_time_beats_home_timezone():
     )
 
     assert (item.event_time_utc, item.event_time_source) == (provider_time, "provider")
+
+
+# Daylight saving in America/Los_Angeles, 2026: clocks jump from 02:00 to 03:00
+# on March 8 and fall back from 02:00 to 01:00 on November 1.
+
+
+async def test_repeated_fall_back_time_takes_first_occurrence_with_lower_confidence():
+    item = await _run_event_time(datetime_original="2026:11:01 01:30:00", filename="photo.jpg", full=True)
+
+    assert item.event_time_utc == datetime(2026, 11, 1, 8, 30, tzinfo=timezone.utc)  # 01:30 PDT
+    assert item.event_time_confidence == 0.6
+
+
+async def test_repeated_fall_back_time_follows_independent_utc_evidence():
+    item = await _run_event_time(
+        datetime_original="2026:11:01 01:30:00",
+        filename="photo.jpg",
+        media_captured_at="2026-11-01T09:31:00Z",
+        full=True,
+    )
+
+    assert item.event_time_utc == datetime(2026, 11, 1, 9, 30, tzinfo=timezone.utc)  # 01:30 PST
+    assert item.event_time_confidence == 0.8
+
+
+async def test_skipped_spring_forward_time_uses_offset_before_the_change():
+    """02:30 never happens on March 8; a clock that missed the change shows it at 10:30Z."""
+    item = await _run_event_time(datetime_original="2026:03:08 02:30:00", filename="photo.jpg", full=True)
+
+    assert item.event_time_utc == datetime(2026, 3, 8, 10, 30, tzinfo=timezone.utc)
+    assert item.event_time_confidence == 0.6
+
+
+async def test_skipped_spring_forward_time_follows_independent_utc_evidence():
+    item = await _run_event_time(
+        datetime_original="2026:03:08 02:30:00",
+        filename="photo.jpg",
+        captured_at=datetime(2026, 3, 8, 9, 35, tzinfo=timezone.utc),
+        full=True,
+    )
+
+    assert item.event_time_utc == datetime(2026, 3, 8, 9, 30, tzinfo=timezone.utc)
+    assert item.event_time_confidence == 0.8
+
+
+async def test_evidence_far_from_both_readings_is_ignored():
+    item = await _run_event_time(
+        datetime_original="2026:11:01 01:30:00",
+        filename="photo.jpg",
+        media_captured_at="2026-11-02T09:30:00Z",
+        full=True,
+    )
+
+    assert item.event_time_utc == datetime(2026, 11, 1, 8, 30, tzinfo=timezone.utc)
+    assert item.event_time_confidence == 0.6

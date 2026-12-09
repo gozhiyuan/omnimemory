@@ -884,14 +884,38 @@ def _offset_from_pixel_filename(wall_time: datetime, filename: Optional[str]) ->
     return timedelta(seconds=quarter_hours)
 
 
-def _localize_wall_time(wall_time: datetime, tz_name: Optional[str]) -> Optional[datetime]:
-    """Read a wall time in the owner's zone, with the offset in effect on that date."""
+_EVIDENCE_WINDOW = timedelta(hours=2)
+
+
+def _localize_wall_time(
+    wall_time: datetime, tz_name: Optional[str], evidence: list[datetime]
+) -> Optional[tuple[datetime, float]]:
+    """Read a wall time in the owner's zone, with the rules in effect on that date.
+
+    Returns the UTC time and its confidence. Around a daylight-saving change a
+    wall time can occur twice (fall back) or not at all (spring forward). Then
+    independent UTC evidence, such as the container's capture time, picks the
+    nearer reading. Without it: the first occurrence of a repeated time, and for
+    a skipped time the offset before the change, which is what a camera clock
+    that missed the change would show. Both get lower confidence.
+    """
     if not tz_name:
         return None
     try:
-        return wall_time.replace(tzinfo=ZoneInfo(tz_name)).astimezone(timezone.utc)
+        zone = ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, ValueError):
         return None
+    first = wall_time.replace(tzinfo=zone, fold=0)
+    second = wall_time.replace(tzinfo=zone, fold=1)
+    if first.utcoffset() == second.utcoffset():
+        return first.astimezone(timezone.utc), 0.8
+    candidates = [first.astimezone(timezone.utc), second.astimezone(timezone.utc)]
+    for reference in evidence:
+        distances = [abs(candidate - reference) for candidate in candidates]
+        nearest = distances.index(min(distances))
+        if distances[nearest] <= _EVIDENCE_WINDOW and distances[0] != distances[1]:
+            return candidates[nearest], 0.8
+    return candidates[0], 0.6
 
 
 class EventTimeStep:
@@ -929,6 +953,11 @@ class EventTimeStep:
             )
             return
 
+        media_metadata = artifacts.get("media_metadata") or {}
+        media_time = None
+        if isinstance(media_metadata, dict):
+            media_time = parse_iso_datetime(media_metadata.get("captured_at"))
+
         # A naive EXIF time is local wall-clock time. Without OffsetTimeOriginal,
         # place it by (best first): the Pixel filename's UTC, the owner's
         # timezone, then the browser's offset at upload. Reprocessing sends no
@@ -944,23 +973,21 @@ class EventTimeStep:
             # which is right even when the phone was away from home.
             if wall_time and (item.provider == "upload" or not item.captured_at):
                 pixel_offset = _offset_from_pixel_filename(wall_time, item.original_filename)
-                owner_time = _localize_wall_time(wall_time, resolve_timezone_name(config.user_settings))
+                evidence = [ensure_tz_aware(value) for value in (media_time, item.captured_at) if value]
+                owner_time = _localize_wall_time(
+                    wall_time, resolve_timezone_name(config.user_settings), evidence
+                )
                 if pixel_offset is not None:
                     exif_time = (wall_time - pixel_offset).replace(tzinfo=timezone.utc)
                     exif_confidence = 0.85
                 elif owner_time:
-                    exif_time = owner_time
-                    exif_confidence = 0.8
+                    exif_time, exif_confidence = owner_time
                 elif isinstance(client_offset, (int, float)):
                     tzinfo = timezone(timedelta(minutes=-int(client_offset)))
                     exif_time = wall_time.replace(tzinfo=tzinfo).astimezone(timezone.utc)
                     exif_confidence = 0.75
                 elif item.provider == "upload":
                     naive_exif_as_utc = wall_time.replace(tzinfo=timezone.utc)
-        media_metadata = artifacts.get("media_metadata") or {}
-        media_time = None
-        if isinstance(media_metadata, dict):
-            media_time = parse_iso_datetime(media_metadata.get("captured_at"))
 
         event_time: Optional[datetime] = None
         source = None

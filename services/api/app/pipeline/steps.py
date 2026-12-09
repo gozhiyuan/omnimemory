@@ -863,25 +863,30 @@ class PerceptualHashStep:
 _PIXEL_NAME = re.compile(r"^PXL_(\d{8})_(\d{6})(\d{3})?")
 
 
-def _offset_from_pixel_filename(wall_time: datetime, filename: Optional[str]) -> Optional[timedelta]:
-    """UTC offset implied by a Pixel name, which records capture time in UTC.
-
-    Used only when the name and the EXIF wall time differ by a real offset (a
-    multiple of 15 minutes within 14 hours), so a renamed or edited file
-    cannot shift the time.
-    """
+def _pixel_filename_utc(filename: Optional[str]) -> Optional[datetime]:
+    """Capture time in UTC from a Pixel camera name (PXL_YYYYMMDD_HHMMSSmmm)."""
     match = _PIXEL_NAME.match(Path(filename or "").name)
     if not match:
         return None
     try:
-        name_utc = datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")
+        return datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
-    difference = (wall_time - name_utc).total_seconds()
-    quarter_hours = round(difference / 900) * 900
-    if abs(difference - quarter_hours) > 2 or abs(quarter_hours) > 14 * 3600:
-        return None
-    return timedelta(seconds=quarter_hours)
+
+
+def _offset_from_evidence(wall_time: datetime, evidence: list[datetime]) -> Optional[timedelta]:
+    """UTC offset implied by the first independent UTC time that matches the wall time.
+
+    A match is a real offset (a multiple of 15 minutes within 14 hours) to
+    within two seconds, so a renamed, edited or merely nearby file time cannot
+    shift the capture time.
+    """
+    for reference in evidence:
+        difference = (wall_time - reference.replace(tzinfo=None)).total_seconds()
+        quarter_hours = round(difference / 900) * 900
+        if abs(difference - quarter_hours) <= 2 and abs(quarter_hours) <= 14 * 3600:
+            return timedelta(seconds=quarter_hours)
+    return None
 
 
 _EVIDENCE_WINDOW = timedelta(hours=2)
@@ -959,7 +964,8 @@ class EventTimeStep:
             media_time = parse_iso_datetime(media_metadata.get("captured_at"))
 
         # A naive EXIF time is local wall-clock time. Without OffsetTimeOriginal,
-        # place it by (best first): the Pixel filename's UTC, the owner's
+        # place it by (best first): an independent UTC time a whole offset away
+        # (Pixel filename, container or item capture time), the owner's
         # timezone, then the browser's offset at upload. Reprocessing sends no
         # browser offset, so the owner's timezone keeps reruns consistent.
         exif_payload = artifacts.get("exif") or {}
@@ -972,13 +978,17 @@ class EventTimeStep:
             # Synced providers (Google Photos) send their own UTC capture time,
             # which is right even when the phone was away from home.
             if wall_time and (item.provider == "upload" or not item.captured_at):
-                pixel_offset = _offset_from_pixel_filename(wall_time, item.original_filename)
-                evidence = [ensure_tz_aware(value) for value in (media_time, item.captured_at) if value]
+                evidence = [
+                    ensure_tz_aware(value).astimezone(timezone.utc)
+                    for value in (_pixel_filename_utc(item.original_filename), media_time, item.captured_at)
+                    if value
+                ]
+                evidence_offset = _offset_from_evidence(wall_time, evidence)
                 owner_time = _localize_wall_time(
                     wall_time, resolve_timezone_name(config.user_settings), evidence
                 )
-                if pixel_offset is not None:
-                    exif_time = (wall_time - pixel_offset).replace(tzinfo=timezone.utc)
+                if evidence_offset is not None:
+                    exif_time = (wall_time - evidence_offset).replace(tzinfo=timezone.utc)
                     exif_confidence = 0.85
                 elif owner_time:
                     exif_time, exif_confidence = owner_time

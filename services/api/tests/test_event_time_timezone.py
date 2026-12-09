@@ -224,3 +224,29 @@ async def test_evidence_far_from_both_readings_is_ignored():
 
     assert item.event_time_utc == datetime(2026, 11, 1, 8, 30, tzinfo=timezone.utc)
     assert item.event_time_confidence == 0.6
+
+
+
+async def test_container_utc_time_a_whole_offset_away_beats_home_timezone():
+    """A travel photo without a Pixel name: the container's UTC time fixes the offset."""
+    item = await _run_event_time(
+        datetime_original="2026:12:07 15:39:47",
+        filename="IMG_0001.jpg",
+        media_captured_at="2026-12-07T06:39:47Z",
+        full=True,
+    )
+
+    assert item.event_time_utc == EXPECTED_UTC
+    assert item.event_time_confidence == 0.85
+
+
+async def test_nearby_but_inexact_file_time_does_not_set_the_offset():
+    item = await _run_event_time(
+        datetime_original="2026:12:06 22:39:47",
+        filename="photo.jpg",
+        captured_at=datetime(2026, 12, 7, 6, 45, 3, tzinfo=timezone.utc),
+        full=True,
+    )
+
+    assert item.event_time_utc == EXPECTED_UTC
+    assert item.event_time_confidence == 0.8

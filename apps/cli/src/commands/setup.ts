@@ -133,34 +133,33 @@ async function promptEnvValues(existing: EnvConfig): Promise<EnvConfig> {
 
   const promptModelChoices = [
     { name: "gemini-2.5-flash-lite (Fastest, lowest cost)", value: "gemini-2.5-flash-lite" },
-    { name: "gemini-2.5-flash (Balanced speed and quality)", value: "gemini-2.5-flash" },
-    { name: "gemini-2.5-pro (Higher quality)", value: "gemini-2.5-pro" },
-    { name: "gemini-3-pro-preview (Latest, experimental)", value: "gemini-3-pro-preview" },
+    { name: "gemini-3.8-flash (Balanced speed and quality)", value: "gemini-3.8-flash" },
+    { name: "gemini-3.1-pro-preview (Higher quality, preview)", value: "gemini-3.1-pro-preview" },
   ];
 
   const agentPromptModel = await select({
     message: "Agent prompt model (for chat/reasoning):",
     choices: promptModelChoices,
-    default: values.AGENT_PROMPT_MODEL || "gemini-2.5-flash",
+    default: values.AGENT_PROMPT_MODEL || "gemini-3.8-flash",
   });
   values.AGENT_PROMPT_MODEL = agentPromptModel;
 
   const videoUnderstandingModel = await select({
     message: "Video understanding model (for media analysis):",
     choices: promptModelChoices,
-    default: values.VIDEO_UNDERSTANDING_MODEL || "gemini-2.5-flash",
+    default: values.VIDEO_UNDERSTANDING_MODEL || "gemini-2.5-flash-lite",
   });
   values.VIDEO_UNDERSTANDING_MODEL = videoUnderstandingModel;
 
   const imageModelChoices = [
-    { name: "gemini-2.5-flash-image (Fast image generation)", value: "gemini-2.5-flash-image" },
-    { name: "gemini-3-pro-image-preview (Latest, experimental)", value: "gemini-3-pro-image-preview" },
+    { name: "gemini-3.1-flash-lite-image (Recommended, ~$0.03 per image)", value: "gemini-3.1-flash-lite-image" },
+    { name: "gemini-3-pro-image (Higher quality, ~$0.13 per image)", value: "gemini-3-pro-image" },
   ];
 
   const agentImageModel = await select({
     message: "Image generation model:",
     choices: imageModelChoices,
-    default: values.AGENT_IMAGE_MODEL || "gemini-2.5-flash-image",
+    default: values.AGENT_IMAGE_MODEL || "gemini-3.1-flash-lite-image",
   });
   values.AGENT_IMAGE_MODEL = agentImageModel;
 

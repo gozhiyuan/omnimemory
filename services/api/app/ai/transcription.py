@@ -12,6 +12,7 @@ from loguru import logger
 
 from ..config import Settings
 from .prompts import build_lifelog_transcription_prompt
+from .sampling import sampling_options
 from .usage import log_usage_from_response
 
 
@@ -47,8 +48,8 @@ async def _call_gemini(
     mime_type = content_type or "audio/mpeg"
     client = genai.Client(api_key=api_key)
     config = types.GenerateContentConfig(
-        temperature=temperature,
         max_output_tokens=settings.transcription_max_output_tokens,
+        **sampling_options(model, temperature),
     )
 
     def _generate() -> Any:

@@ -141,19 +141,28 @@ export const UploadManager: React.FC = () => {
   // either limit, mostly gallery videos, stay as references.
   const COPY_ON_SELECT_MAX_BYTES = 64 * 1024 * 1024;
   const COPY_TOTAL_MAX_BYTES = 128 * 1024 * 1024;
-  // copiedBytes counts copies still in memory: in the list, in the batch being
-  // uploaded, or still being read. Clear only releases what nothing else holds.
+  // Each copy is charged once, from its read until its last owner lets go. Owners:
+  // the selection that read it (until it is published to the list), the list,
+  // and the batch being uploaded (until that upload ends, even after a finished
+  // file leaves the list). listedFiles is the authoritative list; React state
+  // mirrors it.
   const copiedFiles = useRef(new Map<File, number>());
   const copiedBytes = useRef(0);
+  const unpublishedCopies = useRef(new Set<File>());
   const uploadBatch = useRef(new Set<File>());
   const listedFiles = useRef<File[]>([]);
-  listedFiles.current = files;
   // Clear bumps this, so reads still in progress cannot add files back.
   const selectionGeneration = useRef(0);
   const readsInProgress = useRef(0);
 
-  const releaseCopy = (file: File) => {
-    if (uploadBatch.current.has(file)) return;
+  const setList = (next: File[]) => {
+    listedFiles.current = next;
+    setFiles(next);
+  };
+
+  const releaseIfUnowned = (file: File) => {
+    if (unpublishedCopies.current.has(file) || uploadBatch.current.has(file)) return;
+    if (listedFiles.current.includes(file)) return;
     const size = copiedFiles.current.get(file);
     if (size === undefined) return;
     copiedFiles.current.delete(file);
@@ -168,6 +177,7 @@ export const UploadManager: React.FC = () => {
     readsInProgress.current += 1;
     setPendingReads(readsInProgress.current);
     const readable: File[] = [];
+    const copies: File[] = [];
     const unreadable: string[] = [];
     try {
       for (const file of selected) {
@@ -175,7 +185,7 @@ export const UploadManager: React.FC = () => {
           readable.push(file);
           continue;
         }
-        copiedBytes.current += file.size; // reserved before the read, for concurrent selections
+        copiedBytes.current += file.size; // charged before the read, for concurrent selections
         let copy: File | null = null;
         try {
           const data = await file.arrayBuffer();
@@ -183,43 +193,47 @@ export const UploadManager: React.FC = () => {
         } catch {
           unreadable.push(file.name);
         }
-        if (generation !== selectionGeneration.current) {
-          copiedBytes.current -= file.size; // cleared while reading: give the reservation back
-          return;
-        }
         if (copy) {
+          // The charge moves to the copy, owned by this selection until published.
           copiedFiles.current.set(copy, file.size);
+          unpublishedCopies.current.add(copy);
+          copies.push(copy);
           readable.push(copy);
         } else {
           copiedBytes.current -= file.size;
         }
+        if (generation !== selectionGeneration.current) return; // cleared: finally releases the copies
       }
-      setFiles(prev => [...prev, ...readable]);
+      setList([...listedFiles.current, ...readable]);
       if (unreadable.length > 0) {
         setError(t('Could not read {names}. Save it to Downloads with the Files app, then choose it from there.', {
           names: unreadable.join(', '),
         }));
       }
     } finally {
+      copies.forEach((copy) => {
+        unpublishedCopies.current.delete(copy);
+        releaseIfUnowned(copy);
+      });
       readsInProgress.current -= 1;
       setPendingReads(readsInProgress.current);
     }
   };
 
   const removeFile = (index: number) => {
-    setFiles(prev => {
-      const removed = prev[index];
-      if (removed) releaseCopy(removed);
-      return prev.filter((_, i) => i !== index);
-    });
+    const removed = listedFiles.current[index];
+    setList(listedFiles.current.filter((_, i) => i !== index));
+    if (removed) releaseIfUnowned(removed);
     setSuccess(false);
     setPaused(false);
   };
 
+  // Clear drops only the list's ownership; reads and uploads release their own.
   const clearFiles = () => {
     selectionGeneration.current += 1;
-    listedFiles.current.forEach(releaseCopy);
-    setFiles([]);
+    const dropped = listedFiles.current;
+    setList([]);
+    dropped.forEach(releaseIfUnowned);
     setProgress({});
     setPaused(false);
     setSuccess(false);
@@ -287,8 +301,8 @@ export const UploadManager: React.FC = () => {
   };
 
   const handleUpload = async () => {
-    if (files.length === 0 || readsInProgress.current > 0) return;
-    const batch = [...files];
+    if (listedFiles.current.length === 0 || readsInProgress.current > 0) return;
+    const batch = [...listedFiles.current];
     uploadBatch.current = new Set(batch);
     setUploading(true);
     setError(null);
@@ -308,10 +322,9 @@ export const UploadManager: React.FC = () => {
           }
           throw err;
         }
-        // Finished files leave the list, so Resume continues with the rest.
-        uploadBatch.current.delete(file);
-        releaseCopy(file);
-        setFiles((prev) => prev.filter((candidate) => candidate !== file));
+        // Finished files leave the list, so Resume continues with the rest; the
+        // batch keeps their copies charged until the upload ends.
+        setList(listedFiles.current.filter((candidate) => candidate !== file));
         setUploadedCount((count) => count + 1);
       }
       setSuccess(true);
@@ -324,10 +337,10 @@ export const UploadManager: React.FC = () => {
         setError(err instanceof Error ? err.message : t('Upload failed.'));
       }
     } finally {
-      // Files cleared during the upload were kept for it; release them now.
-      const stillListed = new Set(listedFiles.current);
+      // The batch lets go; files no longer listed (finished or cleared) are released,
+      // and files still listed stay charged for Resume or a retry.
       uploadBatch.current = new Set();
-      batch.filter((file) => !stillListed.has(file)).forEach(releaseCopy);
+      batch.forEach(releaseIfUnowned);
       setUploading(false);
     }
   };

@@ -21,7 +21,7 @@ test('upload appears in timeline and dashboard responses', async ({ page }) => {
     response.url().includes('/upload/ingest') && response.request().method() === 'POST'
   );
 
-  const fileInput = page.locator('input[type="file"]');
+  const fileInput = page.getByLabel('Photos and videos');
   await fileInput.setInputFiles({
     name: 'playwright-test.png',
     mimeType: 'image/png',
@@ -91,7 +91,7 @@ test('a dropped connection mid-upload still produces exactly one timeline item',
 
   await page.goto('/?view=upload');
   for (let round = 0; round < 2; round += 1) {
-    await page.locator('input[type="file"]').setInputFiles(path);
+    await page.getByLabel('Photos and videos').setInputFiles(path);
     await page.getByRole('button', { name: 'Start Processing' }).click();
     await expect(page.getByText('Batch uploaded & queued for processing!')).toBeVisible({ timeout: 120_000 });
   }
@@ -114,7 +114,7 @@ test('a time the owner fixed in the browser survives reprocessing', async ({ pag
   // Unique bytes per run (identical content is deduplicated); bytes after IEND are ignored by decoders.
   const buffer = Buffer.concat([imageBuffer, Buffer.from(name)]);
   await page.goto('/?view=upload');
-  await page.locator('input[type="file"]').setInputFiles({ name, mimeType: 'image/png', buffer });
+  await page.getByLabel('Photos and videos').setInputFiles({ name, mimeType: 'image/png', buffer });
   await page.getByRole('button', { name: 'Start Processing' }).click();
   await expect(page.getByText('Batch uploaded & queued for processing!')).toBeVisible({ timeout: 120_000 });
 

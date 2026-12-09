@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { UploadCloud, CheckCircle2, FileImage, X, AlertCircle, ChevronDown, FileText, Mic, Play, Video } from 'lucide-react';
 import { apiGet, apiPost, apiPostQuiet } from '../services/api';
 import { MultipartUnsupported, UploadPaused, UploadProgress, uploadResumable, withRetry } from '../services/resumableUpload';
@@ -35,6 +35,7 @@ export const UploadManager: React.FC = () => {
   const [batchTotal, setBatchTotal] = useState(0);
   const [progress, setProgress] = useState<Record<string, UploadProgress>>({});
   const [paused, setPaused] = useState(false);
+  const [pendingReads, setPendingReads] = useState(0);
   const [googleStatus, setGoogleStatus] = useState<GooglePhotosStatus | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
@@ -121,35 +122,118 @@ export const UploadManager: React.FC = () => {
     e.stopPropagation();
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFiles(e.dataTransfer.files);
+      void handleFiles(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     e.preventDefault();
     if (e.target.files && e.target.files.length > 0) {
-      handleFiles(e.target.files);
+      void handleFiles(Array.from(e.target.files));
     }
     // Let the same file be chosen again, for example to resume it after a reload.
     e.target.value = '';
   };
 
-  const handleFiles = (fileList: FileList) => {
-    const newFiles = Array.from(fileList);
-    setFiles(prev => [...prev, ...newFiles]);
+  // Android hands over files from other apps (Recorder, Drive, Files) as references
+  // that can stop being readable before Start Processing, so copy files into memory
+  // when chosen: up to 64 MB each and 128 MB in total across the list. Files past
+  // either limit, mostly gallery videos, stay as references.
+  const COPY_ON_SELECT_MAX_BYTES = 64 * 1024 * 1024;
+  const COPY_TOTAL_MAX_BYTES = 128 * 1024 * 1024;
+  // Each copy is charged once, from its read until its last owner lets go. Owners:
+  // the selection that read it (until it is published to the list), the list,
+  // and the batch being uploaded (until that upload ends, even after a finished
+  // file leaves the list). listedFiles is the authoritative list; React state
+  // mirrors it.
+  const copiedFiles = useRef(new Map<File, number>());
+  const copiedBytes = useRef(0);
+  const unpublishedCopies = useRef(new Set<File>());
+  const uploadBatch = useRef(new Set<File>());
+  const listedFiles = useRef<File[]>([]);
+  // Clear bumps this, so reads still in progress cannot add files back.
+  const selectionGeneration = useRef(0);
+  const readsInProgress = useRef(0);
+
+  const setList = (next: File[]) => {
+    listedFiles.current = next;
+    setFiles(next);
+  };
+
+  const releaseIfUnowned = (file: File) => {
+    if (unpublishedCopies.current.has(file) || uploadBatch.current.has(file)) return;
+    if (listedFiles.current.includes(file)) return;
+    const size = copiedFiles.current.get(file);
+    if (size === undefined) return;
+    copiedFiles.current.delete(file);
+    copiedBytes.current -= size;
+  };
+
+  const handleFiles = async (selected: File[]) => {
+    const generation = selectionGeneration.current;
     setSuccess(false);
     setError(null);
     setUploadedCount(0);
+    readsInProgress.current += 1;
+    setPendingReads(readsInProgress.current);
+    const readable: File[] = [];
+    const copies: File[] = [];
+    const unreadable: string[] = [];
+    try {
+      for (const file of selected) {
+        if (file.size > COPY_ON_SELECT_MAX_BYTES || copiedBytes.current + file.size > COPY_TOTAL_MAX_BYTES) {
+          readable.push(file);
+          continue;
+        }
+        copiedBytes.current += file.size; // charged before the read, for concurrent selections
+        let copy: File | null = null;
+        try {
+          const data = await file.arrayBuffer();
+          copy = new File([data], file.name, { type: file.type, lastModified: file.lastModified });
+        } catch {
+          unreadable.push(file.name);
+        }
+        if (copy) {
+          // The charge moves to the copy, owned by this selection until published.
+          copiedFiles.current.set(copy, file.size);
+          unpublishedCopies.current.add(copy);
+          copies.push(copy);
+          readable.push(copy);
+        } else {
+          copiedBytes.current -= file.size;
+        }
+        if (generation !== selectionGeneration.current) return; // cleared: finally releases the copies
+      }
+      setList([...listedFiles.current, ...readable]);
+      if (unreadable.length > 0) {
+        setError(t('Could not read {names}. Save it to Downloads with the Files app, then choose it from there.', {
+          names: unreadable.join(', '),
+        }));
+      }
+    } finally {
+      copies.forEach((copy) => {
+        unpublishedCopies.current.delete(copy);
+        releaseIfUnowned(copy);
+      });
+      readsInProgress.current -= 1;
+      setPendingReads(readsInProgress.current);
+    }
   };
 
   const removeFile = (index: number) => {
-    setFiles(prev => prev.filter((_, i) => i !== index));
+    const removed = listedFiles.current[index];
+    setList(listedFiles.current.filter((_, i) => i !== index));
+    if (removed) releaseIfUnowned(removed);
     setSuccess(false);
     setPaused(false);
   };
 
+  // Clear drops only the list's ownership; reads and uploads release their own.
   const clearFiles = () => {
-    setFiles([]);
+    selectionGeneration.current += 1;
+    const dropped = listedFiles.current;
+    setList([]);
+    dropped.forEach(releaseIfUnowned);
     setProgress({});
     setPaused(false);
     setSuccess(false);
@@ -217,8 +301,9 @@ export const UploadManager: React.FC = () => {
   };
 
   const handleUpload = async () => {
-    if (files.length === 0) return;
-    const batch = [...files];
+    if (listedFiles.current.length === 0 || readsInProgress.current > 0) return;
+    const batch = [...listedFiles.current];
+    uploadBatch.current = new Set(batch);
     setUploading(true);
     setError(null);
     setSuccess(false);
@@ -228,9 +313,18 @@ export const UploadManager: React.FC = () => {
 
     try {
       for (const file of batch) {
-        await uploadOne(file);
-        // Finished files leave the list, so Resume continues with the rest.
-        setFiles((prev) => prev.filter((candidate) => candidate !== file));
+        try {
+          await uploadOne(file);
+        } catch (err) {
+          // A file kept as a reference can stop being readable after it was chosen.
+          if (err instanceof DOMException && err.name === 'NotReadableError') {
+            throw new Error(t('{name} can no longer be read. Remove it and choose it again, or save it to Downloads first.', { name: file.name }));
+          }
+          throw err;
+        }
+        // Finished files leave the list, so Resume continues with the rest; the
+        // batch keeps their copies charged until the upload ends.
+        setList(listedFiles.current.filter((candidate) => candidate !== file));
         setUploadedCount((count) => count + 1);
       }
       setSuccess(true);
@@ -243,6 +337,10 @@ export const UploadManager: React.FC = () => {
         setError(err instanceof Error ? err.message : t('Upload failed.'));
       }
     } finally {
+      // The batch lets go; files no longer listed (finished or cleared) are released,
+      // and files still listed stay charged for Resume or a retry.
+      uploadBatch.current = new Set();
+      batch.forEach(releaseIfUnowned);
       setUploading(false);
     }
   };
@@ -489,18 +587,38 @@ export const UploadManager: React.FC = () => {
             onDragOver={handleDrag}
             onDrop={handleDrop}
           >
-            <input 
-              type="file" 
-              multiple 
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              onChange={handleChange}
-              accept="image/*,video/*,audio/*"
-            />
             <div className="p-4 bg-white rounded-full shadow-sm mb-4 pointer-events-none">
               <UploadCloud className={`w-8 h-8 ${dragActive ? 'text-primary-600' : 'text-slate-400'}`} />
             </div>
-            <p className="text-sm font-medium text-slate-900 pointer-events-none">
-              {t('Click to upload or drag and drop')}
+            {/* Separate pickers: Android Chrome opens the photo library only when
+                accept lists nothing but images and videos, and its file browser
+                only when accept is audio alone. Mixing them leaves just the camera. */}
+            <div className="flex w-full max-w-sm flex-col gap-2 sm:flex-row">
+              <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-700 focus-within:ring-2 focus-within:ring-primary-300">
+                <FileImage className="h-4 w-4" aria-hidden="true" />
+                {t('Photos and videos')}
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  onChange={handleChange}
+                  accept="image/*,video/*"
+                />
+              </label>
+              <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-within:ring-2 focus-within:ring-primary-300">
+                <Mic className="h-4 w-4" aria-hidden="true" />
+                {t('Audio files')}
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  onChange={handleChange}
+                  accept="audio/*"
+                />
+              </label>
+            </div>
+            <p className="text-sm text-slate-500 mt-3 pointer-events-none">
+              {t('Or drag and drop files here')}
             </p>
             <p className="text-xs text-slate-500 mt-2 max-w-xs pointer-events-none">
               {t('Supported: JPG, PNG, MP4, MOV, MP3, WAV (Max 5GB per batch)')}
@@ -564,7 +682,7 @@ export const UploadManager: React.FC = () => {
               </div>
               <button 
                 onClick={handleUpload}
-                disabled={uploading}
+                disabled={uploading || pendingReads > 0}
                 className="w-full mt-4 bg-primary-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-primary-700 transition-colors disabled:opacity-50 flex items-center justify-center"
               >
                 {uploading ? (
@@ -578,7 +696,7 @@ export const UploadManager: React.FC = () => {
                       total: batchTotal,
                     })}
                   </>
-                ) : paused ? t('Resume upload') : t('Start Processing')}
+                ) : pendingReads > 0 ? t('Preparing files…') : paused ? t('Resume upload') : t('Start Processing')}
               </button>
             </div>
           )}

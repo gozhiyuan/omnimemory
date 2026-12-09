@@ -119,7 +119,7 @@ const fakeBackend = async (page: Page, overrides: Partial<FakeStore> = {}) => {
 
 const start = async (page: Page, path: string) => {
   await page.goto('/?view=upload');
-  await page.locator('input[type="file"]').setInputFiles(path);
+  await page.getByLabel('Photos and videos').setInputFiles(path);
   await page.getByRole('button', { name: 'Start Processing' }).click();
 };
 
@@ -167,7 +167,7 @@ test('after a reload, selecting the same file resumes from the parts already sto
   await expect(page.getByText('Upload paused', { exact: false })).toBeVisible({ timeout: 30_000 });
   broken = false;
   await page.reload();
-  await page.locator('input[type="file"]').setInputFiles(path);
+  await page.getByLabel('Photos and videos').setInputFiles(path);
   await page.getByRole('button', { name: 'Start Processing' }).click();
   await expect(page.getByText('Batch uploaded & queued for processing!')).toBeVisible();
   expect(store.puts).toEqual([1, 2, 3]);
@@ -180,7 +180,7 @@ test('uploading the same file again does not create a second item', async ({ pag
   const path = videoFile(PART + 5);
   await start(page, path);
   await expect(page.getByText('Batch uploaded & queued for processing!')).toBeVisible();
-  await page.locator('input[type="file"]').setInputFiles(path);
+  await page.getByLabel('Photos and videos').setInputFiles(path);
   await page.getByRole('button', { name: 'Start Processing' }).click();
   await expect(page.getByText('Batch uploaded & queued for processing!')).toBeVisible();
   expect(store.puts).toEqual([1, 2]);

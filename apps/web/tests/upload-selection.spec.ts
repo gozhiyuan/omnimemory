@@ -120,3 +120,32 @@ test('a large file that can no longer be read is named at upload', async ({ page
 
   await expect(page.getByText('big.mp4 can no longer be read. Remove it and choose it again, or save it to Downloads first.')).toBeVisible();
 });
+
+test('Clear keeps the bytes of reads still in progress until they settle', async ({ page }) => {
+  await instrumentReads(page);
+  await open(page);
+  const reads = () => page.evaluate(() => (window as unknown as { __reads: string[] }).__reads);
+  const photos = page.getByLabel('Photos and videos');
+  await photos.setInputFiles({ name: 'first.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('a') });
+  await expect(page.getByText('first.jpg')).toBeVisible();
+
+  // Files are read one at a time: slow-a (40 MB) is being read when the list is cleared.
+  await photos.setInputFiles(['slow-a.mp4', 'slow-b.mp4'].map((name) => sparseFile(name, 40 * MiB)));
+  await expect.poll(reads).toContain('slow-a.mp4');
+  await page.getByRole('button', { name: 'Clear all' }).click();
+
+  // That read still holds 40 MB, so only two more 40 MB copies fit under 128 MB.
+  await photos.setInputFiles(['c.mp4', 'd.mp4', 'e.mp4'].map((name) => sparseFile(name, 40 * MiB)));
+  await expect(page.getByText('3 files selected')).toBeVisible();
+  expect((await reads()).filter((name) => /^[cde]\.mp4$/.test(name))).toEqual(['c.mp4', 'd.mp4']);
+
+  // Once the old read settles and is discarded, its 40 MB is free again and
+  // slow-b is never read. c and d hold 80 MB, so one more 40 MB copy fits.
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(page.getByRole('button', { name: 'Start Processing' })).toBeEnabled(); // all reads settled
+  await expect(page.getByText('slow-a.mp4')).toHaveCount(0);
+  expect(await reads()).not.toContain('slow-b.mp4');
+  await photos.setInputFiles(['f.mp4', 'g.mp4', 'h.mp4'].map((name) => sparseFile(name, 40 * MiB)));
+  await expect(page.getByText('6 files selected')).toBeVisible();
+  expect((await reads()).filter((name) => /^[fgh]\.mp4$/.test(name))).toEqual(['f.mp4']);
+});

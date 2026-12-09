@@ -141,13 +141,19 @@ export const UploadManager: React.FC = () => {
   // either limit, mostly gallery videos, stay as references.
   const COPY_ON_SELECT_MAX_BYTES = 64 * 1024 * 1024;
   const COPY_TOTAL_MAX_BYTES = 128 * 1024 * 1024;
+  // copiedBytes counts copies still in memory: in the list, in the batch being
+  // uploaded, or still being read. Clear only releases what nothing else holds.
   const copiedFiles = useRef(new Map<File, number>());
   const copiedBytes = useRef(0);
+  const uploadBatch = useRef(new Set<File>());
+  const listedFiles = useRef<File[]>([]);
+  listedFiles.current = files;
   // Clear bumps this, so reads still in progress cannot add files back.
   const selectionGeneration = useRef(0);
   const readsInProgress = useRef(0);
 
   const releaseCopy = (file: File) => {
+    if (uploadBatch.current.has(file)) return;
     const size = copiedFiles.current.get(file);
     if (size === undefined) return;
     copiedFiles.current.delete(file);
@@ -177,7 +183,10 @@ export const UploadManager: React.FC = () => {
         } catch {
           unreadable.push(file.name);
         }
-        if (generation !== selectionGeneration.current) return; // cleared; Clear reset the totals
+        if (generation !== selectionGeneration.current) {
+          copiedBytes.current -= file.size; // cleared while reading: give the reservation back
+          return;
+        }
         if (copy) {
           copiedFiles.current.set(copy, file.size);
           readable.push(copy);
@@ -209,8 +218,7 @@ export const UploadManager: React.FC = () => {
 
   const clearFiles = () => {
     selectionGeneration.current += 1;
-    copiedFiles.current.clear();
-    copiedBytes.current = 0;
+    listedFiles.current.forEach(releaseCopy);
     setFiles([]);
     setProgress({});
     setPaused(false);
@@ -281,6 +289,7 @@ export const UploadManager: React.FC = () => {
   const handleUpload = async () => {
     if (files.length === 0 || readsInProgress.current > 0) return;
     const batch = [...files];
+    uploadBatch.current = new Set(batch);
     setUploading(true);
     setError(null);
     setSuccess(false);
@@ -300,6 +309,7 @@ export const UploadManager: React.FC = () => {
           throw err;
         }
         // Finished files leave the list, so Resume continues with the rest.
+        uploadBatch.current.delete(file);
         releaseCopy(file);
         setFiles((prev) => prev.filter((candidate) => candidate !== file));
         setUploadedCount((count) => count + 1);
@@ -314,6 +324,10 @@ export const UploadManager: React.FC = () => {
         setError(err instanceof Error ? err.message : t('Upload failed.'));
       }
     } finally {
+      // Files cleared during the upload were kept for it; release them now.
+      const stillListed = new Set(listedFiles.current);
+      uploadBatch.current = new Set();
+      batch.filter((file) => !stillListed.has(file)).forEach(releaseCopy);
       setUploading(false);
     }
   };

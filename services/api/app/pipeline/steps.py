@@ -563,7 +563,8 @@ class MediaMetadataStep:
 
 class ExifStep:
     name = "exif"
-    version = "v1"
+    # v2 reads the Exif sub-IFD and pairs offsets with their own date; cached v1 results are stale.
+    version = "v2"
     is_expensive = False
 
     async def run(self, item: SourceItem, artifacts: PipelineArtifacts, config: PipelineConfig) -> None:
@@ -610,8 +611,9 @@ class ExifStep:
             sign = -1 if match.group(1) == "-" else 1
             hours = int(match.group(2))
             minutes = int(match.group(3))
-            return sign * (hours * 60 + minutes)
-
+            total = hours * 60 + minutes
+            # Real UTC offsets stay within 14 hours; anything else is corrupt.
+            return sign * total if minutes < 60 and total <= 14 * 60 else None
 
         try:
             image = Image.open(BytesIO(blob))
@@ -619,12 +621,32 @@ class ExifStep:
         except Exception:
             return
 
-        date_time_original = exif.get(36867) or exif.get(306)
-        offset_time = exif.get(36881) or exif.get(36880)
-        offset_minutes = _parse_offset(offset_time) if isinstance(offset_time, str) else None
+        # DateTime is in IFD0; the capture date and all offsets belong in the Exif
+        # sub-IFD, which getexif() does not flatten. Some writers put them in IFD0.
+        try:
+            exif_ifd = exif.get_ifd(0x8769)
+        except Exception:
+            exif_ifd = {}
+
+        def _text(tag: int) -> str | None:
+            for value in (exif_ifd.get(tag), exif.get(tag)):
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+            return None
+
+        # Each offset describes one date: OffsetTimeOriginal (36881) goes with
+        # DateTimeOriginal (36867), and OffsetTime (36880) with DateTime (306).
+        # Crossing them would move the capture time by hours.
+        date_time_original = parsed_dt = offset_minutes = None
+        for date_tag, offset_tag in ((36867, 36881), (306, 36880)):
+            candidate = _text(date_tag)
+            parsed_dt = parse_exif_datetime(candidate)
+            if parsed_dt:
+                date_time_original = candidate
+                offset_minutes = _parse_offset(_text(offset_tag))
+                break
 
         event_time_utc = None
-        parsed_dt = parse_exif_datetime(date_time_original) if isinstance(date_time_original, str) else None
         if parsed_dt and offset_minutes is not None:
             tzinfo = timezone(timedelta(minutes=offset_minutes))
             event_time_utc = parsed_dt.replace(tzinfo=tzinfo).astimezone(timezone.utc)
@@ -681,7 +703,7 @@ class ExifStep:
             }
 
         payload = {
-            "datetime_original": date_time_original if isinstance(date_time_original, str) else None,
+            "datetime_original": date_time_original,
             "timezone_offset_minutes": offset_minutes,
             "event_time_utc": event_time_utc.isoformat() if event_time_utc else None,
             "gps": gps_payload if gps_payload else None,

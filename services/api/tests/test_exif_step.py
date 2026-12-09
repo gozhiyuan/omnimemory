@@ -4,6 +4,7 @@ import asyncio
 from io import BytesIO
 from types import SimpleNamespace
 
+import pytest
 from PIL import Image
 from PIL.TiffImagePlugin import IFDRational
 
@@ -61,3 +62,75 @@ def test_valid_gps_is_converted_to_signed_degrees():
     payload = _run(_jpeg({1: "N", 2: lat, 3: "W", 4: lng}))
     assert payload["gps"]["latitude"] == 37.5
     assert payload["gps"]["longitude"] == -122.25
+
+
+# Capture time: IFD0 holds DateTime (306); cameras put the rest in the Exif sub-IFD.
+DATETIME = 306
+OFFSET_TIME = 36880
+ORIGINAL = 36867
+OFFSET_ORIGINAL = 36881
+EXIF_IFD = 0x8769
+
+
+def _camera_jpeg(ifd0: dict, exif_ifd: dict) -> bytes:
+    exif = Image.Exif()
+    for tag, value in ifd0.items():
+        exif[tag] = value
+    exif[EXIF_IFD] = exif_ifd
+    out = BytesIO()
+    Image.new("RGB", (4, 4)).save(out, format="JPEG", exif=exif)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("ifd0", "exif_ifd", "wall", "offset", "utc"),
+    [
+        pytest.param(
+            {DATETIME: "2026:12:08 01:00:00"},
+            {ORIGINAL: "2026:12:07 15:39:47", OFFSET_ORIGINAL: "+09:00", OFFSET_TIME: "-08:00"},
+            "2026:12:07 15:39:47", 540, "2026-12-07T06:39:47+00:00",
+            id="original-pair-beats-generic-pair",
+        ),
+        pytest.param(
+            {DATETIME: "2026:12:08 01:00:00"},
+            {ORIGINAL: "2026:12:06 22:39:47", OFFSET_TIME: "+09:00"},
+            "2026:12:06 22:39:47", None, None,
+            id="generic-offset-does-not-apply-to-original",
+        ),
+        pytest.param(
+            {DATETIME: "2026:12:06 22:39:47"},
+            {OFFSET_ORIGINAL: "+09:00"},
+            "2026:12:06 22:39:47", None, None,
+            id="original-offset-does-not-apply-to-generic",
+        ),
+        pytest.param(
+            {DATETIME: "2026:12:06 22:39:47"},
+            {OFFSET_TIME: "-08:00", OFFSET_ORIGINAL: "+09:00"},
+            "2026:12:06 22:39:47", -480, "2026-12-07T06:39:47+00:00",
+            id="generic-pair-without-original",
+        ),
+        pytest.param(
+            {DATETIME: "2026:12:06 22:39:47"},
+            {ORIGINAL: "0000:00:00 00:00:00", OFFSET_ORIGINAL: "+09:00", OFFSET_TIME: "-08:00"},
+            "2026:12:06 22:39:47", -480, "2026-12-07T06:39:47+00:00",
+            id="unset-original-uses-generic-pair",
+        ),
+        pytest.param(
+            {},
+            {ORIGINAL: "2026:12:07 06:39:47", OFFSET_ORIGINAL: "+00:00"},
+            "2026:12:07 06:39:47", 0, "2026-12-07T06:39:47+00:00",
+            id="zero-offset-is-an-offset",
+        ),
+        pytest.param(
+            {},
+            {ORIGINAL: "2026:12:06 22:39:47", OFFSET_ORIGINAL: "+99:00"},
+            "2026:12:06 22:39:47", None, None,
+            id="impossible-offset-is-ignored",
+        ),
+    ],
+)
+def test_offset_only_applies_to_its_own_date(ifd0, exif_ifd, wall, offset, utc):
+    payload = _run(_camera_jpeg(ifd0, exif_ifd))
+    assert payload["datetime_original"] == wall
+    assert payload["timezone_offset_minutes"] == offset
+    assert payload["event_time_utc"] == utc

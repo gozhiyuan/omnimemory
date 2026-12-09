@@ -13,7 +13,6 @@ OmniMemory/Lifelog MVP is a personal memory AI system with:
 ## Workflow and Data Rules
 
 - Branch from `develop` and open pull requests against `develop`, not `main`.
-- New Orca worktrees run the setup in `orca.yaml` when the repository's command source is set to **orca.yaml only**.
 - Never put real personal data or secrets (keys, tokens, `.env` contents, real photos, audio, transcripts, names, addresses) in fixtures, logs, test output, commit messages or PRs. Use synthetic data and redact anything copied from a real run.
 
 ## Common Commands

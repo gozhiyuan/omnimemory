@@ -1,8 +1,0 @@
-scripts:
-  setup: |
-    #!/usr/bin/env bash
-    set -e
-    (cd apps/web && npm ci --include=dev --cache .npm --no-audit --no-fund)
-    # The locked pillow-heif release has no wheels for Python 3.14.
-    (cd services/api && UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --extra dev --cache-dir .uv --python '>=3.11,<3.14' --no-python-downloads)
-setupAgentStartupPolicy: wait-for-setup

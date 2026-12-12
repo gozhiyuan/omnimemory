@@ -217,7 +217,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeView, onChangeVi
       </aside>
 
       {/* Main Content */}
-      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-slate-50 dark:bg-slate-900">
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-slate-50 dark:bg-slate-900">
         {children}
       </main>
     </div>

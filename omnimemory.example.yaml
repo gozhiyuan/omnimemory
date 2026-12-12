@@ -26,7 +26,7 @@ mcp:
   text_capture_enabled: false  # also expose ingest_memory; needs text.capture_enabled
 agent:
   enabled: true
-  prompt_model: gemini-2.5-pro
+  prompt_model: gemini-3.1-pro-preview
   prompt_temperature: 0.4
   image_provider: none         # gemini | none
   image_model: gemini-2.5-flash-image
@@ -40,7 +40,7 @@ openclaw:
 ai:
   monthly_budget_usd: null     # default per-person budget; null = unlimited
 gemini:
-  model: gemini-2.5-flash-lite # the photo-understanding (VLM) model
+  model: gemini-3.5-flash-lite # the photo-understanding (VLM) model
 vlm:
   provider: gemini             # gemini | none
   temperature: 0.2
@@ -48,7 +48,7 @@ vlm:
   timeout_seconds: 30
 video:
   understanding_provider: gemini   # gemini | none
-  understanding_model: gemini-2.5-flash-lite
+  understanding_model: gemini-3.5-flash-lite
   understanding_temperature: 0.2
   understanding_timeout_seconds: 60
   understanding_max_bytes: 19000000
@@ -69,7 +69,7 @@ video:
   preview_bitrate_kbps: 600
 audio:
   understanding_provider: gemini   # gemini | none
-  understanding_model: gemini-2.5-flash-lite
+  understanding_model: gemini-3.5-flash-lite
   understanding_temperature: 0.2
   understanding_timeout_seconds: 60
   understanding_max_bytes: 19000000
@@ -94,7 +94,7 @@ maps:
   timeout_seconds: 15
 chat:
   provider: gemini                 # gemini | none
-  model: gemini-2.5-flash
+  model: gemini-3.5-flash-lite
   temperature: 0.7
   max_output_tokens: 512
   timeout_seconds: 30

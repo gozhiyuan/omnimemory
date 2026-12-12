@@ -44,6 +44,18 @@ def test_yaml_template_lists_every_non_environment_setting_with_its_default():
         assert config_file.coerce(field, value) == getattr(defaults, field), field
 
 
+def test_yaml_template_loads_through_validated_settings(monkeypatch):
+    # model_construct() above skips validation; a copied template must also pass it.
+    monkeypatch.setenv("OMNIMEMORY_CONFIG", str(ROOT / "omnimemory.example.yaml"))
+    settings = Settings(_env_file=None)
+    assert settings.ocr_language_hints == []
+
+
+def test_empty_ocr_language_hints_from_environment_means_no_hints(monkeypatch):
+    monkeypatch.setenv("OCR_LANGUAGE_HINTS", "")
+    assert Settings(_env_file=None).ocr_language_hints == []
+
+
 def test_dev_env_template_lists_every_credential_and_no_yaml_setting():
     keys = env_keys(ROOT / ".env.example")
     needed = {env_name(f) for f in config_file.SECRET_FIELDS | config_file.DEPLOYMENT_FIELDS}

@@ -160,7 +160,7 @@ If you prefer manual control or need to customize the setup, follow the instruct
 ### Tooling Prerequisites
 
 - Docker Desktop (or Docker Engine) with Compose plugin
-- Python 3.11+ with uv (pip install uv or brew install uv)
+- Python 3.11+ with uv (pip install uv or brew install uv). If `pillow-heif` fails to build on a newer Python such as 3.14, run `uv sync --python 3.11`.
 - Node.js 20+
 - Optional: make (Makefile provided)
 

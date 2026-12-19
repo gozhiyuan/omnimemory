@@ -60,9 +60,9 @@ jobs:
         run: |
           for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:9000 && exit 0; sleep 2; done
           echo "RustFS did not start" && exit 1
-      - name: Run API tests
+      - name: Run API tests and require all joint JPEG cases
         working-directory: services/api
-        run: uv run --locked --extra dev pytest tests
+        run: uv run --locked --extra dev python -m pytest -p tests.require_jpeg_cases tests
 
   web-build:
     runs-on: ubuntu-latest

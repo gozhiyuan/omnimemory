@@ -1,8 +1,7 @@
 """Joint regression: synthetic JPEG through ExifStep then EventTimeStep.
 
 Runs the real steps for an ingest and then a reprocess against one artifact
-cache. It needs both the paired-offset ExifStep (v2) and the timezone-aware
-EventTimeStep, which ship in separate PRs, so it skips until both are present.
+cache. CI requires these cases by name in tests.require_jpeg_cases.
 """
 
 from datetime import datetime, timezone
@@ -16,11 +15,6 @@ from PIL.TiffImagePlugin import IFDRational
 
 from app.pipeline import steps
 from app.pipeline.types import PipelineArtifacts, PipelineConfig
-
-pytestmark = pytest.mark.skipif(
-    steps.ExifStep.version == "v1" or not hasattr(steps, "_localize_wall_time"),
-    reason="needs both the EXIF pairing change and the event-time change",
-)
 
 DATETIME, ORIGINAL = 306, 36867
 OFFSET_TIME, OFFSET_ORIGINAL = 36880, 36881

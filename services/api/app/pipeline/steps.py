@@ -55,6 +55,7 @@ from .types import PipelineArtifacts, PipelineConfig, PipelineStep
 from .utils import (
     build_vector_text,
     compute_image_ahash,
+    ensure_heif_support,
     ensure_tz_aware,
     extract_keywords,
     hash_bytes,
@@ -586,6 +587,7 @@ class ExifStep:
             from PIL import ExifTags, Image
         except Exception:  # pragma: no cover - optional dependency
             return
+        ensure_heif_support()
 
         def _rational_to_float(value) -> float:
             if hasattr(value, "numerator") and hasattr(value, "denominator"):
@@ -749,14 +751,11 @@ class PreviewStep:
             from PIL import Image, ImageOps
         except Exception:  # pragma: no cover - optional dependency
             return
-        try:
-            from pillow_heif import register_heif_opener
-        except Exception as exc:  # pragma: no cover - optional dependency
-            logger.warning("HEIF preview skipped for item {}: {}", item.id, exc)
+        if not ensure_heif_support():
+            logger.warning("HEIF preview skipped for item {}: pillow-heif is not installed", item.id)
             return
 
         try:
-            register_heif_opener()
             image = Image.open(BytesIO(blob))
             image = ImageOps.exif_transpose(image)
             image = image.convert("RGB")

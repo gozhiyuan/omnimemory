@@ -188,6 +188,29 @@ async def test_reads_are_scoped_to_the_key_owner_plus_what_was_shared(mcp, famil
         assert len(found["text"]["memories"]) == 1 and not_found["text"]["memories"] == []
 
 
+async def test_an_empty_day_returns_no_evidence_and_says_so(mcp, family):
+    """The day after the fixture has nothing; neither account may see another day's or person's records."""
+    empty_day = "2026-11-21"
+    private = [str(family[name]) for name in ("alice_photo", "bob_shared", "bob_private")] + ["Mia lost her first tooth"]
+    async with mcp() as (client, _):
+        for key in ("alice_read", "bob_read"):
+            failed, day = await Assistant(client, family["keys"][key]).call(
+                "get_day_context", day=empty_day, timezone_name="America/Los_Angeles")
+            assert not failed, day
+            assert day["day"] == empty_day and day["purpose"] == "evidence_bundle"
+            assert day["range"] == {"start_inclusive": "2026-11-21T08:00:00+00:00",
+                                    "end_exclusive": "2026-11-22T08:00:00+00:00"}
+            assert day["sources"] == [] and day["text"] == []
+            coverage = day["coverage"]
+            assert {k: v for k, v in coverage.items() if k != "notes"} == {
+                "complete": False, "by_status": {}, "unprocessed": 0,
+                "first_event": None, "last_event": None, "truncated": False,
+            }
+            assert "Only uploaded records with known event times" in coverage["notes"]
+            serialized = json.dumps(day)
+            assert not [value for value in private if value in serialized]
+
+
 async def test_a_read_only_key_cannot_save(mcp, family, database):
     async with mcp() as (client, _):
         failed, message = await Assistant(client, family["keys"]["alice_read"]).call(

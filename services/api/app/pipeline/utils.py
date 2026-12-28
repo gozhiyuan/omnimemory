@@ -3,10 +3,28 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import cache
 import hashlib
 import io
 import re
 from typing import Iterable, Optional
+
+
+@cache
+def ensure_heif_support() -> bool:
+    """Let Pillow open HEIC/HEIF files; returns whether that is possible.
+
+    Pillow only reads HEIF once pillow-heif registers its opener, and that
+    registration is per process. Every pipeline step that opens an image calls
+    this first, so no step depends on another step having run before it in the
+    same worker.
+    """
+    try:
+        from pillow_heif import register_heif_opener
+    except Exception:  # pragma: no cover - optional dependency
+        return False
+    register_heif_opener()
+    return True
 
 
 def hash_bytes(value: bytes) -> str:
@@ -55,6 +73,7 @@ def compute_image_ahash(blob: bytes) -> Optional[str]:
         from PIL import Image
     except Exception:
         return None
+    ensure_heif_support()
     try:
         image = Image.open(io.BytesIO(blob))
         image = image.convert("L").resize((8, 8), Image.Resampling.LANCZOS)
